@@ -10,19 +10,20 @@ namespace GEngine
     class AliasChecks
     {
         struct Programs { Ref<ComputePipeline> Compute; Ref<GraphicsPipeline> Draw; };
-        struct Sample { Ref<Texture2DArray> Pixels; uint32_t Size; std::array<int,4> Expected; };
+        struct Sample { Ref<Texture2DArray> Pixels; uint32_t Size; std::array<int,4> Expected; uint32_t ClearColumns=0; };
     public:
         AliasChecks()
         {
             auto& device=Graphics::GetRenderDevice();
-            m_Supported=Graphics::GetCapabilities().StorageBufferMemoryAliasing;
-            CheckContracts();
+            m_Targets=std::getenv("GENGINE_ALIAS_TARGETS")!=nullptr;
+            m_Supported=m_Targets ? Graphics::GetCapabilities().RenderTargetMemoryAliasing : Graphics::GetCapabilities().StorageBufferMemoryAliasing;
+            if (m_Targets) CheckTargetContracts(); else CheckContracts();
             const float vertices[]={-1,-1,0,3,-1,0,-1,3,0};
             m_Vertices=device.CreateVertexBuffer(vertices,sizeof(vertices),0,VERTEX_TOPOLOGY_TRIANGLE);
             m_Present=device.CreateGraphicsPipeline(device.CreateMaterial(Shader::Create("Assets/Shaders/PresentConstantHigh.gasset"),"AliasFixedDisplay"),m_Vertices);
             if (!m_Supported) return;
             m_ComputeShader=Shader::Create("Assets/Shaders/AliasWrite.gasset");
-            m_DrawShader=Shader::Create("Assets/Shaders/FrameGraphTriangle.gasset");
+            m_DrawShader=Shader::Create(m_Targets ? "Assets/Shaders/AliasTarget.gasset" : "Assets/Shaders/FrameGraphTriangle.gasset");
             if (const auto* text=std::getenv("GENGINE_ALIAS_EPOCHS"))
             {
                 char* end=nullptr;
@@ -41,6 +42,7 @@ namespace GEngine
         Ref<GraphicsPipeline>& PresentPipeline() { return m_Present; }
         void Tick(const Ref<CommandBuffer>& completion)
         {
+            if (m_Targets) { TickTargets(completion); return; }
             if (!m_Supported || m_Epoch==m_EpochLimit) return;
             auto& device=Graphics::GetRenderDevice();
             RenderGraph graph;
@@ -134,6 +136,161 @@ namespace GEngine
                 m_Generation,m_Epoch,m_LastBytes,m_LastBytes*2);
         }
     private:
+        static RenderGraph::AttachmentSpecification TargetSpec()
+        {
+            RenderGraph::AttachmentSpecification spec;
+            spec.ColorFormats={FRAME_BUFFER_TEXTURE_FORMAT_RGBA8};
+            return spec;
+        }
+        void TickTargets(const Ref<CommandBuffer>& completion)
+        {
+            if (!m_Supported || m_Epoch==m_EpochLimit) return;
+            auto& device=Graphics::GetRenderDevice();
+            RenderGraph graph;
+            const uint32_t size=m_Generation%2 ? 8 : 4;
+            const auto a=graph.CreateRenderTarget("TargetAliasA",TargetSpec(),size,size);
+            const auto b=graph.CreateAliasedRenderTarget("TargetAliasB",TargetSpec(),size,size,a);
+            std::array<RenderGraph::ResourceHandle,2> archives;
+            RenderGraph::PassHandle previous=RenderGraph::InvalidPass;
+            const float red=float(m_Generation%6+1)/8.0f;
+            const std::array<Vector4,2> colors{Vector4{red,.25f,.75f,1},Vector4{1-red,.75f,.25f,1}};
+            for (uint32_t index=0;index<2;++index)
+            {
+                auto material=device.CreateMaterial(m_DrawShader,"TargetAliasDraw");
+                material->SetConstant<Vector4>("OutputColor",colors[index]);
+                material->SetConstant<Vector4>("Options",Vector4{index ? 1.0f : 0.0f,0,0,0});
+                auto pipeline=device.CreateGraphicsPipeline(material,m_Vertices);
+                Track(material); Track(pipeline);
+                const auto draw=graph.BuildGraphicsPass("TargetAliasDraw",index ? b : a,[pipeline](const Ref<CommandBuffer>& command) mutable
+                    { command->Render(pipeline,0); }).GetHandle();
+                if (index) graph.AddDependency(draw,previous);
+                const auto color=graph.GetColorAttachment(index ? b : a);
+                auto output=device.CreateTexture2DArray(size,size,1,RENDER_IMAGE_2D_FORMAT_RGBA8_UNORM);
+                archives[index]=graph.ImportTexture("TargetArchive",output,GraphicsResourceState::ShaderRead);
+                previous=graph.BuildTransferCopyPass("TargetAliasArchive",[&graph,color,output](const Ref<CommandBuffer>& command)
+                    { Graphics::GetRenderDevice().CopyTexture2DToArrayLayer(command,graph.GetTexture2D(color),output,0); }).GetHandle();
+                graph.Read(previous,color,GraphicsResourceState::CopySource,GraphicsPipelineStage::Transfer);
+                graph.Write(previous,archives[index],GraphicsResourceState::CopyDestination,GraphicsPipelineStage::Transfer);
+                std::array<int,4> expected{};
+                for (size_t component=0;component<4;++component) expected[component]=static_cast<int>(std::round(colors[index][component]*255));
+                m_Samples.push_back({output,size,expected,index ? size/2 : 0u});
+            }
+            const auto ready=graph.BuildGraphicsCopyPass("TargetAliasReady",[](const Ref<CommandBuffer>&){}).GetHandle();
+            for (auto resource:archives) graph.Read(ready,resource,GraphicsResourceState::ShaderRead,GraphicsPipelineStage::FragmentShader);
+            if (!graph.Compile()) throw std::runtime_error("Target alias graph compile failed.");
+            auto root=graph.GetFrameBuffer(a),successor=graph.GetFrameBuffer(b);
+            if (!graph.Compile() || graph.GetFrameBuffer(a)!=root) throw std::runtime_error("Target alias recompile changed identity.");
+            const auto stats=graph.GetAliasingStatistics();
+            if (!root->IsMemoryAliased() || !successor->IsMemoryAliased() || root==successor || stats.Pairs!=1 || stats.Resources!=2 ||
+                !stats.AllocationBytes || stats.SeparateAllocationBytes!=stats.AllocationBytes*2)
+                throw std::runtime_error("Invalid target alias backing statistics.");
+            if (!m_Generation)
+            {
+                for (int operation=0;operation<5;++operation)
+                {
+                    bool rejected=false;
+                    try
+                    {
+                        if (operation==0) { RenderGraph other; other.ImportTexture("EscapedTarget",root->GetRenderTarget(0),GraphicsResourceState::ShaderRead); }
+                        if (operation==1) { uint8_t bytes[64]{}; static_cast<Texture&>(*root->GetRenderTarget(0)).SetData(bytes,sizeof(bytes)); }
+                        if (operation==2) root->SetRenderPassOperation(root->GetRenderPass()->GetSpecification().Operation);
+                        if (operation==3) device.ResizeFrameBuffer(root,8,8);
+                        if (operation==4) graph.Execute();
+                    }
+                    catch (const std::invalid_argument&) { rejected=true; }
+                    if (!rejected) throw std::runtime_error("Target alias export/mutation was accepted.");
+                }
+            }
+            Track(root); Track(successor);
+            graph.ExecuteGpu(completion);
+            if (!m_Generation)
+            {
+                bool rejected=false;
+                try { graph.ExecuteGpu(completion); } catch (const std::invalid_argument&) { rejected=true; }
+                if (!rejected) throw std::runtime_error("Target alias replay accepted.");
+            }
+            m_HeldView=root->GetRenderTarget(0);
+            if (!m_HeldView->IsMemoryAliased()) throw std::runtime_error("Alias attachment view lost alias metadata.");
+            m_Other=successor;
+            graph.Reset();
+            ++m_Generation;
+            const auto native=device.PollLifetimeDiagnostics();
+            m_Statistics<<m_Generation<<','<<stats.Pairs<<','<<stats.Resources<<','<<stats.AllocationBytes<<','<<stats.SeparateAllocationBytes
+                <<','<<native.NativeAllocations<<','<<native.PendingSubmissions<<','<<native.PendingRetirements<<'\n';
+            m_LastBytes=stats.AllocationBytes;
+        }
+        void CheckTargetContracts()
+        {
+            for (int scenario=0;scenario<(m_Supported ? 5 : 1);++scenario)
+            {
+                RenderGraph graph;
+                if (scenario==3) graph.SetResourcePool(CreateRef<RenderGraphResourcePool>(Graphics::GetRenderDevice()));
+                const auto a=graph.CreateRenderTarget("ContractA",TargetSpec(),4,4);
+                const auto b=graph.CreateAliasedRenderTarget("ContractB",TargetSpec(),4,4,a);
+                const auto first=graph.BuildGraphicsPass("ContractFirst",a,[](const Ref<CommandBuffer>&){}).GetHandle();
+                const auto second=graph.BuildGraphicsPass("ContractSecond",b,[](const Ref<CommandBuffer>&){}).GetHandle();
+                if (scenario || !m_Supported) graph.AddDependency(second,first);
+                if (scenario==1)
+                {
+                    const auto late=graph.BuildGraphicsCopyPass("LateOldTarget",[](const Ref<CommandBuffer>&){}).GetHandle();
+                    graph.Read(late,graph.GetColorAttachment(a),GraphicsResourceState::ShaderRead);
+                    graph.AddDependency(late,second);
+                }
+                if (scenario==2) graph.Read(second,graph.GetColorAttachment(a),GraphicsResourceState::ShaderRead);
+                if (scenario==4)
+                {
+                    const auto cpu=graph.AddPass("CpuAlias",[]{});
+                    graph.Read(cpu,graph.GetColorAttachment(b),GraphicsResourceState::ShaderRead);
+                }
+                bool rejected=false;
+                try { graph.Compile(); } catch (const std::invalid_argument&) { rejected=true; }
+                if (!rejected || graph.GetTexture2D(graph.GetColorAttachment(a)) || graph.GetTexture2D(graph.GetColorAttachment(b)))
+                    throw std::runtime_error("Unsafe target alias accepted/allocated.");
+            }
+            for (int scenario=0;scenario<6;++scenario)
+            {
+                RenderGraph graph;
+                auto a=graph.CreateRenderTarget("InvalidTargetA",TargetSpec(),4,4);
+                auto spec=TargetSpec();
+                if (scenario==0) spec.Operation.ColorBegin=RENDER_PASS_BEGINE_OP_LOAD;
+                if (scenario==1) spec.ColorFormats={FRAME_BUFFER_TEXTURE_FORMAT_RGBA16F};
+                if (scenario==2) spec.Samples=4;
+                if (scenario==3) spec.DepthStencilFormat=FRAME_BUFFER_TEXTURE_FORMAT_DEPTH;
+                if (scenario==4) spec.Subpasses.push_back({{0},{},false});
+                bool rejected=false;
+                try { graph.CreateAliasedRenderTarget("InvalidTargetB",spec,scenario==5 ? 8 : 4,4,a); }
+                catch (const std::invalid_argument&) { rejected=true; }
+                if (!rejected) throw std::runtime_error("Invalid alias target specification accepted.");
+            }
+            if (!m_Supported) { GE_INFO("Aliasing capability unsupported: {}; ordered target pair rejected before allocation.",Graphics::GetCapabilities().Backend); return; }
+            auto& device=Graphics::GetRenderDevice();
+            device.GetQueue(COMMAND_BUFFER_TYPE_GRAPHICS).WaitForIdle();
+            const auto baseline=device.PollLifetimeDiagnostics();
+            {
+                RenderGraph probe;
+                const auto a=probe.CreateRenderTarget("ProbeA",TargetSpec(),4,4);
+                const auto b=probe.CreateAliasedRenderTarget("ProbeB",TargetSpec(),4,4,a);
+                const auto first=probe.BuildGraphicsPass("ProbeFirst",a,[](const Ref<CommandBuffer>&){}).GetHandle();
+                const auto second=probe.BuildGraphicsPass("ProbeSecond",b,[](const Ref<CommandBuffer>&){}).GetHandle();
+                probe.AddDependency(second,first);
+                if (!probe.Compile()) throw std::runtime_error("Target probe compile failed.");
+                auto original=probe.GetFrameBuffer(a);
+                const auto shared=device.PollLifetimeDiagnostics();
+                auto pass=device.CreateRenderPass(original->GetRenderPass()->GetSpecification());
+                auto ordinaryA=device.CreateFrameBuffer(pass,4,4),ordinaryB=device.CreateFrameBuffer(pass,4,4);
+                const auto separate=device.PollLifetimeDiagnostics();
+                if (baseline.AllocationStatsAvailable && (shared.NativeAllocations!=baseline.NativeAllocations+1 || separate.NativeAllocations!=baseline.NativeAllocations+3))
+                    throw std::runtime_error("Target alias allocation census mismatch.");
+                GE_INFO("Aliasing allocation probe passed: targets, censusAvailable={}, pairBytes={}.",baseline.AllocationStatsAvailable,probe.GetAliasingStatistics().AllocationBytes);
+                std::weak_ptr<FrameBuffer> weak=original;
+                if (!probe.Compile() || probe.GetFrameBuffer(a)!=original) throw std::runtime_error("Target probe identity changed.");
+                original.reset(); probe.Reset();
+                if (!weak.expired() || probe.GetAliasingStatistics().Pairs) throw std::runtime_error("Target discard retained owners/statistics.");
+            }
+            device.GetQueue(COMMAND_BUFFER_TYPE_GRAPHICS).WaitForIdle();
+            GE_INFO("Aliasing target unsubmitted graph discard/recompile passed: 1 generation.");
+            GE_INFO("Aliasing contracts passed: targets, dependency, overlap, same pass, CPU, pool, LOAD/format/MSAA/depth/subpass/extent negatives.");
+        }
         static void Recycle()
         {
             for (uint32_t i=0;i<Graphics::GetCommandBufferCount()*Graphics::GetFrameCount();++i)
@@ -150,16 +307,18 @@ namespace GEngine
                 std::vector<uint8_t> bytes(sample.Size*sample.Size*4);
                 sample.Pixels->ReadLayerData(0,static_cast<uint32_t>(bytes.size()),bytes.data());
                 for (size_t index=0;index<bytes.size();++index)
-                    if (std::abs(int(bytes[index])-sample.Expected[index%4])>1) throw std::runtime_error("Aliased GPU output mismatch.");
+                    if (std::abs(int(bytes[index])-((index/4)%sample.Size<sample.ClearColumns ? 0 : sample.Expected[index%4]))>1)
+                        throw std::runtime_error("Aliased GPU output mismatch.");
             }
             m_Samples.clear();
             Recycle();
             device.GetQueue(COMMAND_BUFFER_TYPE_GRAPHICS).WaitForIdle();
-            if (!m_Held || !m_Other.expired()) throw std::runtime_error("Alias shared-owner lifetime did not isolate the retained sibling.");
+            if (!(m_Targets ? bool(m_HeldView) : bool(m_Held)) || !m_Other.expired()) throw std::runtime_error("Alias shared-owner lifetime did not isolate the retained sibling.");
             const auto held=device.PollLifetimeDiagnostics();
             if (held.AllocationStatsAvailable && held.NativeAllocations!=m_Baseline.NativeAllocations+1)
                 throw std::runtime_error("Alias backing was freed early or retained extra allocations.");
             m_Held.reset();
+            m_HeldView.reset();
             device.GetQueue(COMMAND_BUFFER_TYPE_GRAPHICS).WaitForIdle();
             const auto drained=device.PollLifetimeDiagnostics();
             for (const auto& weak:m_Weak) if (!weak.expired()) throw std::runtime_error("Alias resource owner survived final drain.");
@@ -272,13 +431,15 @@ namespace GEngine
             }
         }
         bool m_Supported=false;
+        bool m_Targets=false;
+        Ref<Texture2D> m_HeldView;
         uint32_t m_Generation=0,m_Epoch=0,m_EpochLimit=3;
         uint64_t m_LastBytes=0;
         Ref<VertexBuffer> m_Vertices;
         Ref<GraphicsPipeline> m_Present;
         Ref<Shader> m_ComputeShader,m_DrawShader;
         Ref<StorageBuffer> m_Held;
-        std::weak_ptr<StorageBuffer> m_Other;
+        std::weak_ptr<void> m_Other;
         std::vector<std::weak_ptr<void>> m_Weak;
         std::vector<Sample> m_Samples;
         RenderDevice::LifetimeDiagnostics m_Baseline;

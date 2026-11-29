@@ -40,6 +40,35 @@ namespace GEngine
 		}
 		catch (...) { ReleaseDescriptors(); throw; }
 	}
+	D3D12FrameBuffer::D3D12FrameBuffer(const Ref<RenderPass>& pass,uint32_t width,uint32_t height,
+		const Ref<D3D12TargetAliasAllocation>& owner) : m_AliasAllocation(owner)
+	{
+		m_Specification.RenderTargets=pass->GetSpecification().RenderTargets;
+		m_Specification.DepthStencil=FRAME_BUFFER_TEXTURE_FORMAT_NONE;
+		m_Specification.Samples=1; m_Specification.Width=width; m_Specification.Height=height;
+		m_RenderPass=std::dynamic_pointer_cast<D3D12RenderPass>(pass);
+		try
+		{
+			m_RtvHeap=D3D12Context::Get()->AllocateDescriptor(D3D12_DESCRIPTOR_HEAP_TYPE_RTV,1);
+			auto desc=CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R8G8B8A8_UNORM,width,height,1,1);
+			desc.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+			const FLOAT black[4]={0,0,0,0};
+			const CD3DX12_CLEAR_VALUE clear(DXGI_FORMAT_R8G8B8A8_UNORM,black);
+			m_RenderTargetResources.resize(1);
+			D3D12_THROW_IF_FAILED(D3D12Context::Get()->GetDevice()->CreatePlacedResource(owner->Heap.Get(),0,&desc,
+				D3D12_RESOURCE_STATE_COMMON,&clear,IID_PPV_ARGS(m_RenderTargetResources[0].GetAddressOf())));
+			for (const auto handle:m_RtvHeap.CpuHandles)
+				D3D12Context::Get()->GetDevice()->CreateRenderTargetView(m_RenderTargetResources[0].Get(),nullptr,handle);
+			m_RenderTargets.push_back(CreateRef<D3D12Texture2D>(m_RenderTargetResources[0],D3D12_RESOURCE_STATE_COMMON));
+			m_RenderTargets.front()->MarkMemoryAliased();
+		}
+		catch (...) { ReleaseDescriptors(); throw; }
+	}
+	void D3D12FrameBuffer::ActivateAlias()
+	{
+		if (!m_AliasAllocation || m_AliasActivated) throw std::invalid_argument("Alias targets are single-use.");
+		m_AliasActivated=true;
+	}
 	D3D12FrameBuffer::D3D12FrameBuffer(const Ref<FrameBuffer>& buffer, uint32_t width, uint32_t height)
 		: D3D12FrameBuffer(buffer->GetRenderPass(), width, height)
 	{
@@ -127,6 +156,17 @@ namespace GEngine
 	}
 	D3D12FrameBuffer::~D3D12FrameBuffer()
 	{
+		if (m_AliasAllocation)
+		{
+			auto descriptor=m_RtvHeap;
+			m_RtvHeap={};
+			D3D12Context::Get()->RetireResource([descriptor,resources=std::move(m_RenderTargetResources),
+				views=std::move(m_RenderTargets),owner=std::move(m_AliasAllocation)]() mutable
+			{
+				D3D12Context::Get()->FreeDescriptor(descriptor);
+				views.clear(); resources.clear(); owner.reset();
+			});
+		}
 		ReleaseDescriptors();
 	}
 	void D3D12FrameBuffer::ReleaseDescriptors()
@@ -143,6 +183,7 @@ namespace GEngine
 	}
 	void D3D12FrameBuffer::Begin(CommandBuffer* cmdBuffer, const Ref<RenderPass>& renderPass)
 	{
+		if (IsMemoryAliased() && !m_AliasActivated) throw std::invalid_argument("Alias target requires graph activation.");
 		ValidateRenderPass(renderPass);
 		Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> cmd = static_cast<D3D12CommandBuffer*>(cmdBuffer)->GetCommandList();
 
@@ -263,6 +304,7 @@ namespace GEngine
 	}
 	void D3D12FrameBuffer::SetRenderPassOperation(const RenderPassOperation& op)
 	{
+		if (IsMemoryAliased()) throw std::invalid_argument("Alias render-pass operations are immutable.");
 		auto spec		= m_RenderPass->GetSpecification();
 		spec.Operation	= op;
 		m_RenderPass	= std::dynamic_pointer_cast<D3D12RenderPass>(RenderPass::Create(spec));

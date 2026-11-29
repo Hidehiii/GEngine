@@ -160,6 +160,40 @@ namespace GEngine
 	{
 		return CreateRef<D3D12StorageBuffer>(size);
 	}
+	RenderDevice::RenderTargetAliasPair D3D12GraphicsAPI::CreateRenderTargetAliasPair(
+		const RenderPassSpecification& a,const RenderPassSpecification& b,uint32_t width,uint32_t height)
+	{
+		ValidateAliasedRenderTarget(a); ValidateAliasedRenderTarget(b);
+		ValidateRenderTarget(a,width,height); ValidateRenderTarget(b,width,height);
+		const auto device=D3D12Context::Get()->GetDevice();
+		auto desc=CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R8G8B8A8_UNORM,width,height,1,1);
+		desc.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+		const auto requirements=device->GetResourceAllocationInfo(0,1,&desc);
+		if (!requirements.SizeInBytes || requirements.SizeInBytes==UINT64_MAX || !requirements.Alignment)
+			throw std::runtime_error("Invalid target alias allocation requirements.");
+		auto owner=CreateRef<D3D12TargetAliasAllocation>();
+		D3D12_HEAP_DESC heap{};
+		heap.SizeInBytes=requirements.SizeInBytes; heap.Alignment=requirements.Alignment;
+		heap.Properties=CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+		heap.Flags=D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES;
+		D3D12_THROW_IF_FAILED(device->CreateHeap(&heap,IID_PPV_ARGS(&owner->Heap)));
+		owner->Bytes=heap.SizeInBytes;
+		return {CreateRef<D3D12FrameBuffer>(CreateRenderPass(a),width,height,owner),
+			CreateRef<D3D12FrameBuffer>(CreateRenderPass(b),width,height,owner),owner->Bytes,owner->Bytes*2};
+	}
+	void D3D12GraphicsAPI::RecordRenderTargetAliasingBarrier(const Ref<CommandBuffer>& command,const Ref<FrameBuffer>& before,const Ref<FrameBuffer>& after)
+	{
+		const auto native=std::dynamic_pointer_cast<D3D12CommandBuffer>(command);
+		const auto next=std::dynamic_pointer_cast<D3D12FrameBuffer>(after);
+		const auto previous=std::dynamic_pointer_cast<D3D12FrameBuffer>(before);
+		if (!native || native->GetType()!=COMMAND_BUFFER_TYPE_GRAPHICS || !next || !next->IsMemoryAliased() ||
+			(before && (!previous || previous->GetAliasAllocation()!=next->GetAliasAllocation())))
+			throw std::invalid_argument("Invalid D3D12 target alias activation.");
+		next->ActivateAlias();
+		native->Retain(after); if (before) native->Retain(before);
+		auto barrier=CD3DX12_RESOURCE_BARRIER::Aliasing(previous ? previous->GetNativeRenderTarget(0) : nullptr,next->GetNativeRenderTarget(0));
+		native->GetCommandList()->ResourceBarrier(1,&barrier);
+	}
 	RenderDevice::StorageBufferAliasPair D3D12GraphicsAPI::CreateStorageBufferAliasPair(uint32_t size)
 	{
 		if (!size || size%4) throw std::invalid_argument("D3D12 alias buffers require nonzero four-byte size.");
@@ -317,6 +351,8 @@ namespace GEngine
         capabilities.UniformBuffer = rootSignatureSupported;
         capabilities.StorageBuffer = rootSignatureSupported;
         capabilities.StorageBufferMemoryAliasing=featureLevelSupported && rootSignatureSupported;
+		capabilities.RenderTargetMemoryAliasing=featureLevelSupported && rootSignatureSupported;
+		capabilities.QuerySources.push_back("RenderTargetMemoryAliasing=D3D12 RGBA8 placed texture pair in one RT heap.");
         capabilities.QuerySources.push_back("StorageBufferMemoryAliasing=D3D12 placed buffer pair in one heap.");
         capabilities.StorageImage = supportsStorageImage;
         capabilities.Compute = featureLevelSupported && shaderModelSupported;
@@ -384,6 +420,7 @@ namespace GEngine
     }
     Ref<FrameBuffer> D3D12GraphicsAPI::ResizeFrameBuffer(const Ref<FrameBuffer>& buffer, uint32_t width, uint32_t height)
     {
+		if (buffer && buffer->IsMemoryAliased()) throw std::invalid_argument("Reset and redeclare alias targets to resize.");
         if (!buffer) throw std::invalid_argument("A framebuffer is required.");
         return CreateFrameBuffer(buffer->GetRenderPass(), width, height);
     }

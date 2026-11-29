@@ -1,5 +1,10 @@
 ## Shader asset
 
+Known Vulkan limitation (2026-11-29): conditional HLSL `discard` can compile to
+DemoteToHelperInvocation although its device feature is not enabled, producing
+VUID-VkShaderModuleCreateInfo-pCode-08740. No shader API or feature-enabling change
+is included in target aliasing; see [follow-up](../../../TODO/Rendering/ShaderGraph.md).
+
 Include GEngine/Graphics/ShaderContainer.h for CPU-only validation:
 
 ```cpp

@@ -1,4 +1,4 @@
-"""Verify native graph buffer aliasing, dependency rejection and shared-allocation retirement."""
+"""Verify native graph buffer/target aliases, dependency rejection and backing retirement."""
 import argparse
 import csv
 import os
@@ -10,7 +10,7 @@ import time
 from D3D12QueueRegression import sample
 
 
-def run(executable, directory, api, dedicated, epochs, exclusive, early=False):
+def run(executable, directory, api, dedicated, epochs, exclusive, early=False, targets=False):
     root=Path(__file__).resolve().parents[1]
     if (directory/'Logs/GEngine.log').exists():
         raise RuntimeError(f'Choose a fresh alias-test log directory: {directory}')
@@ -29,6 +29,11 @@ def run(executable, directory, api, dedicated, epochs, exclusive, early=False):
                GENGINE_EXAMPLE_FRAME_LIMIT=str(frames),GENGINE_VULKAN_DEDICATED_QUEUES=str(int(dedicated)),
                GENGINE_D3D12_DEBUG_LAYER='1')
     if exclusive: env['GENGINE_VULKAN_EXCLUSIVE_COMPUTE_BUFFERS']='1'
+    if targets:
+        env['GENGINE_ALIAS_TARGETS']='1'
+        if exclusive:
+            env.pop('GENGINE_VULKAN_EXCLUSIVE_COMPUTE_BUFFERS',None)
+            env['GENGINE_VULKAN_EXCLUSIVE_TRANSFER_IMAGES']='1'
     if early: env['GENGINE_ALIAS_EARLY_EXIT']='1'
     counters=[]
     start=time.monotonic()
@@ -76,7 +81,8 @@ def run(executable, directory, api, dedicated, epochs, exclusive, early=False):
     elif supported:
         if (f'Aliasing regression passed: {epochs*32} generations, {epochs} epochs' not in log or
                 'Aliasing contracts passed:' not in log or 'Aliasing allocation probe passed:' not in log or
-                'Aliasing unsubmitted graph discard/recompile passed: 3 generations.' not in log):
+                ('Aliasing target unsubmitted graph discard/recompile passed: 1 generation.' if targets else
+                 'Aliasing unsubmitted graph discard/recompile passed: 3 generations.') not in log):
             raise RuntimeError(f'Alias verification incomplete: {directory}')
         if log.count(' drained: owners=0, pending=0, retired=0,')!=epochs:
             raise RuntimeError(f'Alias retirement incomplete: {directory}')
@@ -99,6 +105,7 @@ def main():
     parser.add_argument('--backend',choices=('OpenGL','Vulkan','VulkanDedicated','D3D12'))
     parser.add_argument('--exclusive-buffers',action='store_true')
     parser.add_argument('--early',action='store_true',help='Close with active alias owners before the first diagnostic drain')
+    parser.add_argument('--targets',action='store_true',help='Exercise RGBA8 target aliases; --exclusive-buffers then tests exclusive images')
     args=parser.parse_args()
     if not 3<=args.epochs<=100: parser.error('--epochs requires 3..100')
     if args.exclusive_buffers and args.backend not in ('Vulkan','VulkanDedicated'):
@@ -107,7 +114,7 @@ def main():
     if not executable.is_file(): parser.error('Executable does not exist')
     for name,api,dedicated in (('OpenGL',1,False),('Vulkan',2,False),('VulkanDedicated',2,True),('D3D12',3,False)):
         if args.backend and args.backend!=name: continue
-        run(executable,args.logs.resolve()/name,api,dedicated,args.epochs,args.exclusive_buffers,args.early)
+        run(executable,args.logs.resolve()/name,api,dedicated,args.epochs,args.exclusive_buffers,args.early,args.targets)
 
 
 if __name__=='__main__': main()

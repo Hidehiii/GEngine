@@ -161,6 +161,7 @@ namespace GEngine
 
     void VulkanTexture2D::SetData(const void* data, uint32_t size)
     {
+		if (IsMemoryAliased()) throw std::invalid_argument("Alias attachment CPU uploads are unsupported.");
 
         VkBuffer    buffer;
         VmaAllocation allocation = nullptr;
@@ -195,6 +196,7 @@ namespace GEngine
     }
     void VulkanTexture2D::SetData(const Ref<Texture2D>& texture, uint32_t width, uint32_t height)
     {
+		if (IsMemoryAliased() || (texture && texture->IsMemoryAliased())) throw std::invalid_argument("Alias attachment copies require their GPU graph.");
 		SetImageLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 		std::dynamic_pointer_cast<VulkanTexture2D>(texture)->SetImageLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 		Utils::CopyImageToImage(width, height, std::dynamic_pointer_cast<VulkanTexture2D>(texture)->GetImage(),

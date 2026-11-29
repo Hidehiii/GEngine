@@ -19,6 +19,7 @@ namespace GEngine
 	public:
 		FrameBuffer() = default;
 		virtual ~FrameBuffer() = default;
+		virtual bool IsMemoryAliased() const { return false; }
 		virtual const FrameBufferSpecification& GetSpecification() const = 0;
 
 		virtual void Begin(CommandBuffer* cmdBuffer) = 0;
@@ -28,6 +29,8 @@ namespace GEngine
 			if (!renderPass) throw std::invalid_argument("A render-pass override is required.");
 			auto expected = GetRenderPass()->GetSpecification();
 			const auto supplied = renderPass->GetSpecification();
+			if (IsMemoryAliased() && supplied.Operation.ColorBegin!=RENDER_PASS_BEGINE_OP_CLEAR)
+				throw std::invalid_argument("Aliased attachments require a full clear on every render pass.");
 			expected.Operation = supplied.Operation;
 			if (!(expected == supplied)) throw std::invalid_argument("Render-pass override changes attachment compatibility.");
 		}

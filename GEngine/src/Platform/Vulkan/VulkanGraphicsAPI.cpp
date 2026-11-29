@@ -342,6 +342,64 @@ namespace GEngine
 	{
 		return CreateRef<VulkanStorageBuffer>(size);
 	}
+	RenderDevice::RenderTargetAliasPair VulkanGraphicsAPI::CreateRenderTargetAliasPair(
+		const RenderPassSpecification& a,const RenderPassSpecification& b,uint32_t width,uint32_t height)
+	{
+		ValidateAliasedRenderTarget(a); ValidateAliasedRenderTarget(b);
+		ValidateRenderTarget(a,width,height); ValidateRenderTarget(b,width,height);
+		if (Utils::UseExclusiveTransferImageSharing()) throw std::invalid_argument("Alias targets require concurrent image sharing.");
+		auto* context=VulkanContext::Get();
+		auto owner=CreateRef<VulkanTargetAliasAllocation>();
+		owner->Allocator=context->GetVmaAllocator();
+		const auto queues=context->GetQueueFamily();
+		std::vector<uint32_t> families{queues.GraphicsFamily.value(),queues.ComputeFamily.value(),queues.TransferFamily.value()};
+		std::sort(families.begin(),families.end());
+		families.erase(std::unique(families.begin(),families.end()),families.end());
+		VkImageCreateInfo desc{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+		desc.flags=VK_IMAGE_CREATE_ALIAS_BIT;
+		desc.imageType=VK_IMAGE_TYPE_2D; desc.format=VK_FORMAT_R8G8B8A8_UNORM;
+		desc.extent={width,height,1}; desc.mipLevels=1; desc.arrayLayers=1;
+		desc.samples=VK_SAMPLE_COUNT_1_BIT; desc.tiling=VK_IMAGE_TILING_OPTIMAL;
+		desc.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+		desc.sharingMode=families.size()>1 ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+		desc.queueFamilyIndexCount=static_cast<uint32_t>(families.size()); desc.pQueueFamilyIndices=families.data();
+		VmaAllocationCreateInfo allocation{};
+		allocation.usage=VMA_MEMORY_USAGE_AUTO; allocation.requiredFlags=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+		allocation.flags=VMA_ALLOCATION_CREATE_CAN_ALIAS_BIT;
+		VkImage unowned=VK_NULL_HANDLE;
+		RenderTargetAliasPair result;
+		try
+		{
+			if (vmaCreateImage(owner->Allocator,&desc,&allocation,&unowned,&owner->Allocation,nullptr)!=VK_SUCCESS)
+				throw std::runtime_error("Failed to allocate alias target backing.");
+			VmaAllocationInfo info{}; vmaGetAllocationInfo(owner->Allocator,owner->Allocation,&info); owner->Bytes=info.size;
+			result.First=CreateRef<VulkanFrameBuffer>(CreateRenderPass(a),width,height,unowned,owner);
+			unowned=VK_NULL_HANDLE;
+			if (vmaCreateAliasingImage(owner->Allocator,owner->Allocation,&desc,&unowned)!=VK_SUCCESS)
+				throw std::runtime_error("Failed to create alias target image.");
+			result.Second=CreateRef<VulkanFrameBuffer>(CreateRenderPass(b),width,height,unowned,owner);
+			unowned=VK_NULL_HANDLE;
+			result.AllocationBytes=owner->Bytes; result.SeparateAllocationBytes=owner->Bytes*2;
+			return result;
+		}
+		catch (...) { if (unowned) vkDestroyImage(context->GetDevice(),unowned,nullptr); throw; }
+	}
+	void VulkanGraphicsAPI::RecordRenderTargetAliasingBarrier(const Ref<CommandBuffer>& command,const Ref<FrameBuffer>& before,const Ref<FrameBuffer>& after)
+	{
+		const auto native=std::dynamic_pointer_cast<VulkanCommandBuffer>(command);
+		const auto next=std::dynamic_pointer_cast<VulkanFrameBuffer>(after);
+		const auto previous=std::dynamic_pointer_cast<VulkanFrameBuffer>(before);
+		if (!native || native->GetType()!=COMMAND_BUFFER_TYPE_GRAPHICS || !next || !next->IsMemoryAliased() ||
+			(before && (!previous || previous->GetAliasAllocation()!=next->GetAliasAllocation())))
+			throw std::invalid_argument("Invalid Vulkan target alias activation.");
+		next->ActivateAlias();
+		native->Retain(after); if (before) native->Retain(before);
+		VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+		barrier.srcAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+		barrier.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+		if (before) vkCmdPipelineBarrier(native->GetCommandBuffer(),VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&barrier,0,nullptr,0,nullptr);
+		// The new image is still UNDEFINED; Begin transitions it before the full clear.
+	}
 	RenderDevice::StorageBufferAliasPair VulkanGraphicsAPI::CreateStorageBufferAliasPair(uint32_t size)
 	{
 		if (!size || size%4 || Utils::UseExclusiveComputeBufferSharing())
@@ -517,6 +575,8 @@ namespace GEngine
         capabilities.UniformBuffer = true;
         capabilities.StorageBuffer = deviceFeatures.fragmentStoresAndAtomics != 0;
         capabilities.StorageBufferMemoryAliasing=capabilities.StorageBuffer && !Utils::UseExclusiveComputeBufferSharing();
+		capabilities.RenderTargetMemoryAliasing=capabilities.FrameBuffer && !Utils::UseExclusiveTransferImageSharing();
+		capabilities.QuerySources.push_back("RenderTargetMemoryAliasing=VMA RGBA8 image pair; concurrent image sharing required.");
         capabilities.QuerySources.push_back("StorageBufferMemoryAliasing=VMA buffer alias pair; concurrent sharing required.");
         capabilities.StorageImage = supportsStorageImage;
         capabilities.Compute = supportsComputeQueue;
@@ -598,6 +658,7 @@ namespace GEngine
     }
     Ref<FrameBuffer> VulkanGraphicsAPI::ResizeFrameBuffer(const Ref<FrameBuffer>& buffer, uint32_t width, uint32_t height)
     {
+		if (buffer && buffer->IsMemoryAliased()) throw std::invalid_argument("Reset and redeclare alias targets to resize.");
         if (!buffer) throw std::invalid_argument("A framebuffer is required.");
         return CreateFrameBuffer(buffer->GetRenderPass(), width, height);
     }

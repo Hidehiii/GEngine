@@ -8,6 +8,8 @@ namespace GEngine
 	{
 	public:
 		StorageBufferAliasPair CreateStorageBufferAliasPair(uint32_t size) override;
+		RenderTargetAliasPair CreateRenderTargetAliasPair(const RenderPassSpecification&,const RenderPassSpecification&,uint32_t,uint32_t) override;
+		void RecordRenderTargetAliasingBarrier(const Ref<CommandBuffer>&,const Ref<FrameBuffer>&,const Ref<FrameBuffer>&) override;
 		void RecordAliasingBarrier(const Ref<CommandBuffer>& command, const Ref<StorageBuffer>& before, const Ref<StorageBuffer>& after) override;
 		std::function<bool()> CaptureSubmittedWork() override;
 		LifetimeDiagnostics PollLifetimeDiagnostics() override;

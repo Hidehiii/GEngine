@@ -30,6 +30,7 @@ namespace GEngine
 		bool UniformBuffer = false;
 		bool StorageBuffer = false;
 		bool StorageBufferMemoryAliasing = false;
+		bool RenderTargetMemoryAliasing = false;
 		bool StorageImage = false;
 		bool Compute = false;
 		bool Subpasses = false;

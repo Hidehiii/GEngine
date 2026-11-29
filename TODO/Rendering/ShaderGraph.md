@@ -1,5 +1,16 @@
 # Shader graph
 
+- [ ] Vulkan shader optional-feature gating (found 2026-11-29; outside target-alias scope).
+  Reproduction: a fragment shader with conditional HLSL `discard` compiled by
+  the current DXC path declares SPIR-V DemoteToHelperInvocation, while device
+  creation does not enable shaderDemoteToHelperInvocation. Debug Vulkan reports
+  VUID-VkShaderModuleCreateInfo-pCode-08740 before alias GPU work in
+  build/target-aliasing/probe2-Debug/Vulkan/Logs/GEngine.log. Target regression
+  now uses half-screen geometry without discard. Acceptance: align compiler
+  target/features with enabled device features, or reject before module creation;
+  verify conditional discard on Vulkan Debug/Release without validation errors.
+  Tracking alone does not authorize implementation.
+
 ## Runtime compiler recovery (2026-11-01)
 
 P1 pipeline selection's required HLSL-failure repair and acceptance are owned by

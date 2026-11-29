@@ -151,3 +151,16 @@ shared/dedicated and D3D12 reported attachment count 8 and uniform capacity
 normally. This verifies reporting/preflight for this device, not every format,
 sample count or resource variant. Lifetime diagnostics add no public signatures;
 D3D12 validation-mode allocation ownership remains unresolved.
+
+## Bounded RGBA8 target aliasing
+
+`RenderTargetMemoryAliasing` reports the one-pair native path. Device
+`CreateRenderTargetAliasPair(a, b, width, height)` validates both specifications
+and returns two distinct framebuffers, shared backing bytes and separate backing
+requirements. Both require RGBA8, CLEAR/STORE, sample count one, no depth/subpasses.
+This low-level factory requires graph-controlled activation and lifetime ordering;
+prefer `RenderGraph::CreateAliasedRenderTarget`. The graphics queue records
+`RecordRenderTargetAliasingBarrier(command, before, after)` before first use.
+GL and Vulkan exclusive transfer-image mode reject explicitly. Other rendering
+capabilities are unchanged. Debug/Release Vulkan shared/dedicated and D3D12 pass
+the target workload; GL/exclusive images reject. See ResourceOwnership for limits.

@@ -801,3 +801,25 @@ Debug/Release and all four 120-frame backend variants passed, with clean native
 diagnostics. GL logs 48 cases/matrix, Vulkan shared/dedicated 72, D3D12 64,
 each repeated three times. Final logs: build/msaa-depth/verified-{Debug,Release}.
 See the owning Phase 4 TODO for stress and remaining verification limits.
+
+## RGBA8 target memory alias regression
+
+Run the built example through `Tests/MemoryAliasing.py` with `--targets` and a
+fresh `--logs` directory (Debug and Release separately). The runner isolates
+configuration/assets; it does not change this example's selected backend.
+Vulkan normal/dedicated and D3D12 render two distinct 4x4/8x8 color targets over
+one native backing allocation. A is archived before B activation; B leaves its
+left half undrawn, whose readback must be clear black instead of A data.
+The visible window stays a fixed orange; offscreen pixels vary per generation.
+Every 32 generations the diagnostic checkpoint waits, reads every pixel, recycles
+commands and verifies retained attachment-view ownership then final retirement.
+These waits belong to the regression, not normal graph execution.
+GL and `--targets --exclusive-buffers --backend VulkanDedicated` explicitly
+reject unsupported aliasing (the legacy flag selects exclusive images in this mode).
+`--early` closes with active owners for shutdown coverage; it reports incomplete
+pixel/drain verification. LOAD/format/extent/MSAA/depth/subpass, unsafe ancestry,
+pool/CPU/export/replay negatives must reject. Resizing uses Reset/redeclaration.
+Failure indicators: mismatch/retirement exceptions, native diagnostics, nonzero
+exit or missing completion markers. Debug/Release target runs pass 640 generations/
+20 drains on Vulkan normal/dedicated and D3D12, with separate GL/exclusive-image
+rejection and early-shutdown controls. Evidence: build/target-aliasing/.

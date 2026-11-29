@@ -197,3 +197,11 @@ paths resolve against the working directory; symlinks/case variants are not
 canonicalized. `GetShader(name)` is a compatibility lookup, and
 `ShutdownCache` clears both caches while the context is alive. Cache lookup
 is render-thread-only, runtime-scoped, and not hot reload.
+
+## Vulkan shader feature follow-up (2026-11-29)
+
+The target-alias regression exposed a preexisting compiler/device feature gap:
+conditional HLSL discard can emit SPIR-V DemoteToHelperInvocation without the
+matching enabled Vulkan feature. Target tests use half-screen geometry instead.
+No shader compiler/device feature behavior changes in this work item. Planned
+feature gating and acceptance are tracked in TODO/Rendering/ShaderGraph.md.

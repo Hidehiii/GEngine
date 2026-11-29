@@ -211,6 +211,29 @@ namespace GEngine
 		return CreateRenderTarget(std::move(name), CreateRenderPassSpecification(specification), width, height);
 	}
 
+	RenderGraph::TargetHandle RenderGraph::CreateAliasedRenderTarget(std::string name,
+		const AttachmentSpecification& specification,uint32_t width,uint32_t height,TargetHandle predecessor)
+	{
+		if (!m_AliasPairs.empty() || predecessor>=m_Targets.size())
+			throw std::invalid_argument("Alias targets require a predecessor and one pair per graph.");
+		const auto spec=CreateRenderPassSpecification(specification);
+		RenderDevice::ValidateAliasedRenderTarget(spec);
+		const auto& previous=m_Targets[predecessor];
+		RenderDevice::ValidateAliasedRenderTarget(previous.Specification);
+		if (previous.Object || previous.Width!=width || previous.Height!=height)
+			throw std::invalid_argument("Alias targets require an uncompiled equal-extent predecessor.");
+		const auto root=previous.Colors.front();
+		const auto target=CreateRenderTarget(std::move(name),spec,width,height);
+		const auto next=m_Targets[target].Colors.front();
+		m_Resources[root].AliasRoot=root;
+		m_Resources[root].AliasTarget=predecessor;
+		m_Resources[next].AliasRoot=root;
+		m_Resources[next].AliasPredecessor=root;
+		m_Resources[next].AliasTarget=target;
+		m_AliasPairs.emplace_back(root,next);
+		return target;
+	}
+
 	RenderGraph::ResourceHandle RenderGraph::GetColorAttachment(TargetHandle target, uint32_t index) const
 	{
 		return m_Targets.at(target).Colors.at(index);
@@ -382,7 +405,11 @@ namespace GEngine
 			for (const auto resource:pass.AliasActivations)
 			{
 				const auto previous=m_Resources[resource].AliasPredecessor;
-				Graphics::GetRenderDevice().RecordAliasingBarrier(transitionCommand,
+				if (m_Resources[resource].IsAttachment)
+					Graphics::GetRenderDevice().RecordRenderTargetAliasingBarrier(transitionCommand,
+						previous==InvalidResource ? Ref<FrameBuffer>{} : m_Targets[m_Resources[previous].AliasTarget].Object,
+						m_Targets[m_Resources[resource].AliasTarget].Object);
+				else Graphics::GetRenderDevice().RecordAliasingBarrier(transitionCommand,
 					previous==InvalidResource ? Ref<StorageBuffer>{} : GetStorageBuffer(previous),GetStorageBuffer(resource));
 			}
 			for (const auto& access : pass.ResourceAccesses)
@@ -777,6 +804,21 @@ namespace GEngine
 			auto& first=m_Resources[pair.first];
 			auto& second=m_Resources[pair.second];
 			if (first.Object && second.Object) continue;
+			if (first.IsAttachment)
+			{
+				auto& a=m_Targets[first.AliasTarget];
+				auto& b=m_Targets[second.AliasTarget];
+				const auto allocation=Graphics::GetRenderDevice().CreateRenderTargetAliasPair(a.Specification,b.Specification,a.Width,a.Height);
+				if (!allocation.First || !allocation.Second || !allocation.AllocationBytes)
+					throw std::runtime_error("Device returned incomplete target alias allocation.");
+				a.Object=allocation.First;
+				b.Object=allocation.Second;
+				++m_AliasingStatistics.Pairs;
+				m_AliasingStatistics.Resources+=2;
+				m_AliasingStatistics.AllocationBytes+=allocation.AllocationBytes;
+				m_AliasingStatistics.SeparateAllocationBytes+=allocation.SeparateAllocationBytes;
+				continue;
+			}
 			const auto allocation=Graphics::GetRenderDevice().CreateStorageBufferAliasPair(static_cast<uint32_t>(first.PoolKey.Bytes));
 			if (!allocation.First || !allocation.Second || !allocation.AllocationBytes)
 				throw std::runtime_error("Device returned an incomplete alias allocation.");
@@ -982,8 +1024,9 @@ namespace GEngine
 	{
 		for (auto& pass:m_Passes) pass.AliasActivations.clear();
 		if (m_AliasPairs.empty()) return;
-		if (!Graphics::GetCapabilities().StorageBufferMemoryAliasing)
-			throw std::invalid_argument("Storage-buffer memory aliasing is unsupported by the active backend/sharing mode.");
+		const bool targets=m_Resources[m_AliasPairs.front().first].IsAttachment;
+		if (!(targets ? Graphics::GetCapabilities().RenderTargetMemoryAliasing : Graphics::GetCapabilities().StorageBufferMemoryAliasing))
+			throw std::invalid_argument("Memory aliasing is unsupported by the active backend/sharing mode.");
 		if (m_ResourcePool) throw std::invalid_argument("Memory-alias graphs cannot use the whole-resource pool.");
 		std::vector<std::vector<bool>> ancestors(m_Passes.size(),std::vector<bool>(m_Passes.size(),false));
 		for (const auto pass:m_ExecutionOrder)
@@ -1004,12 +1047,19 @@ namespace GEngine
 				for (const auto& access:m_Passes[pass].ResourceAccesses)
 					if (access.Resource==pair.first || access.Resource==pair.second)
 					{
-						if (!m_Passes[pass].Record || m_Passes[pass].Queue==COMMAND_BUFFER_TYPE_TRANSFER ||
-							access.Usage.State!=ResourceState::ShaderWrite || !access.Range.IsWholeResource())
+						if (!m_Passes[pass].Record || !(targets ? access.Range.IsWholeResource(1,1) : access.Range.IsWholeResource()) || (!targets &&
+							(m_Passes[pass].Queue==COMMAND_BUFFER_TYPE_TRANSFER || access.Usage.State!=ResourceState::ShaderWrite)))
 							throw std::invalid_argument("Aliased storage buffers require whole-buffer GPU storage access on graphics/compute.");
 						(access.Resource==pair.first ? before : after).push_back(pass);
 					}
 			if (before.empty() || after.empty()) throw std::invalid_argument("Both alias buffers must be used by their GPU graph.");
+			if (targets)
+				for (const auto resource:{pair.first,pair.second})
+				{
+					const auto pass=resource==pair.first ? before.front() : after.front();
+					if (m_Passes[pass].Target!=m_Resources[resource].AliasTarget || m_Passes[pass].Queue!=COMMAND_BUFFER_TYPE_GRAPHICS)
+						throw std::invalid_argument("Each alias target must first be cleared by its graphics pass.");
+				}
 			for (const auto predecessor:before)
 				for (const auto successor:after)
 					if (predecessor==successor || !ancestors[successor][predecessor])

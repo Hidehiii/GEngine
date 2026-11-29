@@ -1,5 +1,10 @@
 # Rendering and backend architecture
 
+The bounded RGBA8 target alias pair, dependency proof and shared view/backing
+retirement are described in [GPU lifetime](Rendering/Lifetime.md). It extends
+the storage-pair work through a separate native capability; acceptance is tracked
+in [resource ownership](../../TODO/Rendering/ResourceOwnership.md).
+
 Editor E0.2 reuses the offscreen RenderGraph and texture-array readback inside
 an isolated GEngine child. The OpenGL framebuffer texture wrapper now queries
 level-zero dimensions/internal format when adopting its owned texture handle;

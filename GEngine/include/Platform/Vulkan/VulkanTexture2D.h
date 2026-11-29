@@ -23,6 +23,8 @@ namespace GEngine
 		virtual std::string GetPath() const override { return m_Path; };
 
 		virtual void SetData(const void* data, uint32_t size) override;
+		bool IsMemoryAliased() const override { return m_MemoryAliased; }
+		void MarkMemoryAliased() { m_MemoryAliased=true; }
 		virtual void SetData(const Ref<Texture2D>& texture, uint32_t width, uint32_t height) override;
 
 		// VK的相等不是比较ID，而是比较是否是同一个对象
@@ -46,6 +48,7 @@ namespace GEngine
 	private:
 	private:
 		std::string						m_Path;
+		bool m_MemoryAliased=false;
 		VkImage							m_Image = nullptr;
 		VmaAllocation					m_ImageAllocation = nullptr;
 		VkImageView						m_ImageView = nullptr;

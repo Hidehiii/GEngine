@@ -72,3 +72,13 @@ Available states are:
 | `Present` | Swap-chain presentation. |
 
 On D3D12, the renderer converts these states to `D3D12_RESOURCE_STATES` and records resource barriers before the pass callback. Other backends can use the same declarations for synchronization or ignore explicit barriers where their model differs.
+
+## Bounded target memory aliases
+
+`CreateAliasedRenderTarget` shares one native allocation between two equal-extent
+RGBA8 CLEAR/STORE color targets. It requires a dependency path from every use of
+the predecessor to every use of the successor. Both first uses are graphics
+target passes. Views keep backing ownership alive, with no old-content guarantee.
+The graph is single-use, cannot use the whole-resource pool, and cannot export
+aliases by import. Reset/redeclare for another generation or size. See
+[resources](Resources.md) for the full contract and current verification status.

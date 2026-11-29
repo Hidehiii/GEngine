@@ -413,9 +413,47 @@ aliasing or general external-queue ownership.
       document links, Python syntax, new-file whitespace and git diff --check
       pass; unstaged review was requested. No owned build/test remains active;
       preexisting tmp/ is preserved. Work is not committed or pushed in this step.
+- [x] Bounded RGBA8 render-target alias pair (2026-11-29).
+      Scope: one same-extent, single-sample RGBA8 color pair per single-use
+      graph, no depth/subpasses/pool/export. Every use of A must precede every
+      use of B by dependency ancestry; first use of each must clear on graphics.
+      Vulkan and D3D12 share native backing with completion-safe framebuffer,
+      view and allocation retirement; OpenGL and unsupported sharing modes
+      reject explicitly. Retained attachment views preserve ownership, not data.
+      Acceptance: Debug/Release build, numeric GPU A/B archive checks, allocation
+      evidence, discard/recompile/reset and retained-view retirement checks,
+      unsupported and unsafe-declaration controls, existing buffer regressions.
+      Implemented: CreateAliasedRenderTarget, separate target capability/device
+      factory, graphics activation, immutable CLEAR/STORE operations, import/
+      CPU upload/resize/replay guards and retained framebuffer-backed views.
+      Verification: engine + FrameGraphTriangle + RenderPipeline Debug/Release
+      builds pass. Vulkan normal/dedicated and D3D12 each pass 640 generations/
+      20 drains per build with all-pixel A/B archives and B's undrawn half clear.
+      GL and exclusive Vulkan image modes reject before allocation in both builds.
+      One unsubmitted compile/recompile/Reset control, unsafe ancestry/same-pass/
+      CPU/pool and LOAD/format/extent/MSAA/depth/subpass controls pass. Five-frame
+      early shutdown controls pass, honestly reporting incomplete pixel checks.
+      VMA census: one allocation for the pair versus two ordinary targets; held
+      attachment view preserves baseline+1 after sibling expiry, final release
+      restores baseline 11. Backing 512 vs 1024 bytes Vulkan; 64 vs 128 KiB D3D12
+      (requirements, not driver-total memory). Buffer/pool/unpooled regressions
+      pass 96 generations/3 drains per backend/build; default and pipeline asset
+      matrices pass 120 frames per backend/build. Evidence: build/target-aliasing/
+      {final,early,exclusive,buffer,pool,unpooled,default,pipeline}-{Debug,Release}.
+      Corrections during verification: D3D12 device ComPtr type, normalized
+      one-mip/layer ranges; discard-feature validation finding is tracked in
+      ShaderGraph.md and avoided by geometry coverage in this fixture.
+      Limitations: no arbitrary format/depth/MSAA/mip/array aliases, multiple
+      groups, alias pooling, cross-graph exports, replay, native external access,
+      OOM/device-loss injection or total VRAM/performance certification. This
+      bounded workload verifies drawing/clear/copy, not an alias sampling shader.
+      Final cleanup removed duplicate initialization/resize guards; Debug/Release
+      rebuilds and fresh 96-generation target matrices pass (runner-final-*).
+      Diff/link/content checks pass; unstaged review refreshed. No commit/push
+      is included. Existing backend configuration and preexisting tmp/ preserved.
 - [ ] Generalize memory aliasing beyond the bounded storage pair.
-      Remaining work: texture/attachment/view capability and initialization
-      semantics, multiple groups, alias allocation pooling and any cross-graph
+      Remaining work: broader texture formats/subresources/depth/MSAA and view
+      initialization semantics, multiple groups, alias allocation pooling and any cross-graph
       ownership/export policy. Require separate lifetime/dependency evidence and
       backend capability reporting before each extension; none is implemented by
       the storage-pair milestone or authorized merely by tracking it here.

@@ -7,6 +7,11 @@
 
 namespace GEngine
 {
+	struct D3D12TargetAliasAllocation
+	{
+		Microsoft::WRL::ComPtr<ID3D12Heap> Heap;
+		uint64_t Bytes=0;
+	};
 	struct FrameBufferSpecificationForD3D12
 	{
 		std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>		RenderTargets;
@@ -19,6 +24,10 @@ namespace GEngine
 	{
 	public:
 		D3D12FrameBuffer(const Ref<RenderPass>& renderPass, uint32_t width, uint32_t height);
+		D3D12FrameBuffer(const Ref<RenderPass>& renderPass,uint32_t width,uint32_t height,const Ref<D3D12TargetAliasAllocation>& owner);
+		bool IsMemoryAliased() const override { return bool(m_AliasAllocation); }
+		const Ref<D3D12TargetAliasAllocation>& GetAliasAllocation() const { return m_AliasAllocation; }
+		void ActivateAlias();
 		D3D12FrameBuffer(const Ref<FrameBuffer>& buffer, uint32_t width, uint32_t height);
 		D3D12FrameBuffer(const Ref<D3D12RenderPass>& renderpass, const FrameBufferSpecificationForD3D12& spec, const RenderPassSpecificationForD3D12& renderpassSpec);
 		virtual ~D3D12FrameBuffer() override;
@@ -58,6 +67,8 @@ namespace GEngine
 		void CreateResources();
 		void ReleaseDescriptors();
 	private:
+		Ref<D3D12TargetAliasAllocation> m_AliasAllocation;
+		bool m_AliasActivated=false;
 		D3D12DescriptorHeap::D3D12DescriptorAllocationInfo		m_RtvHeap;
 		D3D12DescriptorHeap::D3D12DescriptorAllocationInfo		m_MultiSampleRtvHeap;
 		D3D12DescriptorHeap::D3D12DescriptorAllocationInfo		m_DsvHeap;

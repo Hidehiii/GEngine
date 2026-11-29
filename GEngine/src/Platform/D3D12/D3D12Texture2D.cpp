@@ -107,6 +107,7 @@ namespace GEngine
 	}
 	void D3D12Texture2D::SetData(const void* data, uint32_t size)
 	{
+		if (IsMemoryAliased()) throw std::invalid_argument("Alias attachment CPU uploads are unsupported.");
 		const UINT64 uploadBufferSize = GetRequiredIntermediateSize(m_Texture.Get(), 0, 1);
 		Microsoft::WRL::ComPtr<ID3D12Resource> uploadBuffer;
 		Utils::CreateBuffer(uploadBufferSize, D3D12_HEAP_TYPE_UPLOAD, D3D12_HEAP_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ, uploadBuffer);
@@ -116,6 +117,7 @@ namespace GEngine
 	}
 	void D3D12Texture2D::SetData(const Ref<Texture2D>& texture, uint32_t width, uint32_t height)
 	{
+		if (IsMemoryAliased() || (texture && texture->IsMemoryAliased())) throw std::invalid_argument("Alias attachment copies require their GPU graph.");
 	}
 	void D3D12Texture2D::TransitionResourceState(Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList>& commandList, D3D12_RESOURCE_STATES dst)
 	{

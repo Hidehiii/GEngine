@@ -157,6 +157,22 @@ namespace GEngine
 		}
 
 		virtual Ref<RenderPass> CreateRenderPass(const RenderPassSpecification& spec) = 0;
+		struct RenderTargetAliasPair
+		{
+			Ref<FrameBuffer> First, Second;
+			uint64_t AllocationBytes=0, SeparateAllocationBytes=0;
+		};
+		static void ValidateAliasedRenderTarget(const RenderPassSpecification& spec)
+		{
+			if (spec.RenderTargets!=std::vector<FrameBufferTextureFormat>{FRAME_BUFFER_TEXTURE_FORMAT_RGBA8} ||
+				spec.Samples!=1 || spec.DepthStencil!=FRAME_BUFFER_TEXTURE_FORMAT_NONE || !spec.Subpasses.empty() ||
+				spec.Operation.ColorBegin!=RENDER_PASS_BEGINE_OP_CLEAR || spec.Operation.ColorEnd!=RENDER_PASS_END_OP_STORE)
+				throw std::invalid_argument("Alias targets require one RGBA8 color, CLEAR/STORE, single sample, no depth/subpasses.");
+		}
+		virtual RenderTargetAliasPair CreateRenderTargetAliasPair(const RenderPassSpecification&, const RenderPassSpecification&, uint32_t, uint32_t)
+		{ throw std::invalid_argument("Render-target memory aliasing is unsupported by this device."); }
+		virtual void RecordRenderTargetAliasingBarrier(const Ref<CommandBuffer>&, const Ref<FrameBuffer>&, const Ref<FrameBuffer>&)
+		{ throw std::invalid_argument("Render-target alias activation is unsupported by this device."); }
 		virtual Ref<FrameBuffer> CreateFrameBuffer(const Ref<RenderPass>& renderPass, uint32_t width, uint32_t height) = 0;
 		virtual Ref<FrameBuffer> ResizeFrameBuffer(const Ref<FrameBuffer>& buffer, uint32_t width, uint32_t height) = 0;
 

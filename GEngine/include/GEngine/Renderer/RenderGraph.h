@@ -54,6 +54,7 @@ namespace GEngine
 
 		TargetHandle CreateRenderTarget(std::string name, const RenderPassSpecification& specification, uint32_t width, uint32_t height);
 		TargetHandle CreateRenderTarget(std::string name, const AttachmentSpecification& specification, uint32_t width, uint32_t height);
+		TargetHandle CreateAliasedRenderTarget(std::string name, const AttachmentSpecification& specification, uint32_t width, uint32_t height, TargetHandle predecessor);
 		ResourceHandle GetColorAttachment(TargetHandle target, uint32_t index = 0) const;
 		Ref<FrameBuffer> GetFrameBuffer(TargetHandle target) const;
 
@@ -214,6 +215,7 @@ namespace GEngine
 			uint32_t PoolSlot=0;
 			std::vector<RenderGraphResourcePool::UsageRange> PhysicalStates;
 			ResourceHandle AliasRoot=InvalidResource, AliasPredecessor=InvalidResource;
+			TargetHandle AliasTarget=InvalidTarget;
 		};
 
 		struct ResourceTransition

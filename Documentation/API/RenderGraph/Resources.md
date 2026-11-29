@@ -1,9 +1,36 @@
 ## Resources and states
 
+`CreateAliasedRenderTarget(name, AttachmentSpecification, width, height, predecessor)`
+declares one equal-extent RGBA8 color pair. Both specifications require CLEAR/STORE,
+single sample, no depth/subpasses. One pair (buffer or target) per single-use GPU
+graph, no pool/export. Every A use, including copies/sampling, must be an ancestor
+of every B use. Each first use must be its graphics target pass. Check
+`GraphicsCapabilities::RenderTargetMemoryAliasing` (GL/exclusive Vulkan images reject).
+Attachment views retain ownership only; old contents cannot survive activation
+of the next alias. CPU uploads, imports into another graph, operation mutation,
+resize and replay reject; Reset and redeclare for replacement. Direct native or
+out-of-graph GPU access is unsupported. Debug/Release Vulkan normal/dedicated and
+D3D12 pass 640 generations/20 drains; GL/exclusive-image modes reject explicitly.
+Drawing/clear/copy and retained-view retirement are tested; an alias sampling
+shader and broader formats are not certified. Acceptance is tracked in
+[resource ownership](../../../TODO/Rendering/ResourceOwnership.md).
+
+```cpp
+RenderGraph graph;
+RenderGraph::AttachmentSpecification spec;
+spec.ColorFormats = { FRAME_BUFFER_TEXTURE_FORMAT_RGBA8 };
+auto a = graph.CreateRenderTarget("A", spec, width, height);
+auto b = graph.CreateAliasedRenderTarget("B", spec, width, height, a);
+auto drawA = graph.BuildGraphicsPass("ClearA", a, [](const Ref<CommandBuffer>&) {}).GetHandle();
+auto drawB = graph.BuildGraphicsPass("ClearB", b, [](const Ref<CommandBuffer>&) {}).GetHandle();
+graph.AddDependency(drawB, drawA);
+// Add every A reader/copy as a predecessor of B before Compile/ExecuteGpu.
+```
+
 Foundation preflight follow-up (2026-10-31): portable/legacy target
 validation and device-limit rejection before allocation are tracked in
 [Phase 4](../../../TODO/Rendering/Phase4.md). No new target creation overload is
-planned; the legacy adapter remains supported.
+planned by that work item; the legacy adapter remains supported.
 
 Both target overloads reject missing/invalid color formats (including depth in
 color slots), invalid depth formats, zero/non-power-of-two sample counts or
@@ -128,7 +155,7 @@ drains and numeric outputs. GL/exclusive Vulkan reject explicitly in both builds
 pool/unpooled/default/pipeline matrices remain passing. Evidence and untested
 variants are in ResourceOwnership. The Vulkan dedicated runner also requires
 actual distinct selected queue families.
-This does not certify texture aliases,
+That storage workload does not certify the target extension described above,
 multiple groups, CPU/export/replay, total driver memory or exceptional device
 failure recovery. Device virtuals and public layouts changed: rebuild clients.
 The example's --early control stops after five generations before any diagnostic

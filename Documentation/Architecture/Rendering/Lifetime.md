@@ -1,12 +1,30 @@
 ## GPU resource lifetime
 
+Bounded extension (2026-11-29): a single RGBA8 render-target
+alias pair uses dependency ancestry before allocation and mandatory first-use
+graphics clear. Vulkan uses VMA CAN_ALIAS images; D3D12 uses placed RT textures.
+Framebuffer/view retirement retains shared backing until both native images
+are destroyed. The attachment view retains its framebuffer, not old contents.
+GL and Vulkan exclusive-image mode reject; buffer aliases and whole-resource
+pool behavior are unchanged. Tracking: TODO/Rendering/ResourceOwnership.md.
+Debug/Release Vulkan shared/dedicated and D3D12 each pass 640 generations/20
+drains with A archived before B activation and B's undrawn half cleared. VMA
+reports one allocation for two targets (512 bytes versus 1024 separate); D3D12
+reports 64 KiB versus 128 KiB backing requirements. Holding an attachment view
+keeps baseline+1 allocation after sibling expiry; final release restores baseline
+11. GL/exclusive-image rejection, five-frame shutdown and buffer/pool/unpooled/
+default/pipeline regressions pass separately in both builds. Evidence is under
+build/target-aliasing/. No alias sampling-shader, broader formats, device-loss/OOM
+or total VRAM/performance certification is implied.
+
 Implemented aliasing milestone (2026-11-29): equal-size transient storage-buffer
 pair within one single-use GPU graph. A dependency reachability proof precedes
 allocation; every predecessor use must happen before every successor use.
 Vulkan VMA alias buffers and D3D12 placed buffers share one backing owner, kept
 through all-queue native retirement. First-use activation/alias barriers run
 before consumers, with graphics preparation for compute. GL/exclusive Vulkan,
-pool combinations, exports/CPU access and texture/view aliasing are unsupported.
+pool combinations and exports/CPU access are unsupported. The target extension
+above has a separate capability and acceptance record.
 This does not change the existing whole-resource pool. Tracking and acceptance:
 TODO/Rendering/ResourceOwnership.md.
 Vulkan creates the first
@@ -41,7 +59,8 @@ requirements are 16/32 bytes versus 32/64 separately; D3D12 reports 64/128 KiB.
 These exclude allocator block/driver overhead and do not measure performance.
 Original pool/unpooled/default/pipeline matrices pass in both builds. Evidence:
 build/memory-aliasing/{final,final-exclusive,pool,unpooled,default,pipeline}-*.
-The broader texture/view/multi-group/pool/export extensions remain unimplemented.
+Broader texture formats/subresources, multi-group/pool/export extensions remain
+unimplemented; the bounded target extension is described above.
 A five-generation early-exit control passes in Debug/Release: it closes before any
 diagnostic drain, reports incomplete output verification, and leaves submitted
 alias owners to normal runtime shutdown rather than pre-clearing them in a batch.

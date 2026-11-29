@@ -372,3 +372,12 @@ build/lifetime-regression/stress-{Debug,Release} and exclusive-{Debug,Release}.
 Error/timeout runs also reap their child and retain exit/memory evidence. Raw
 Texture2D is covered by recording/discard; actual Texture2D GPU pixels use target
 attachments. All-native-object counts and long-run driver memory are not proved.
+
+## Target memory aliases
+
+`python -B Tests/MemoryAliasing.py <FrameGraphTriangle.exe> --logs <fresh-directory> --targets`
+runs OpenGL unsupported, Vulkan shared/dedicated and D3D12 separately. Use
+`--epochs 20` for 640 generations, `--early` for active-owner shutdown, or
+`--backend VulkanDedicated --exclusive-buffers` with `--targets` for unsupported
+exclusive image sharing. Log markers, all-pixel readback, backing bytes, allocation
+census where available, retained-view retirement and native diagnostics are checked.

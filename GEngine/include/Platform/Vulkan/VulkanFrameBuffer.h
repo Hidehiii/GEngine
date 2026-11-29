@@ -6,6 +6,13 @@
 
 namespace GEngine
 {
+	struct VulkanTargetAliasAllocation
+	{
+		VmaAllocator Allocator=VK_NULL_HANDLE;
+		VmaAllocation Allocation=nullptr;
+		uint64_t Bytes=0;
+		~VulkanTargetAliasAllocation() { if (Allocation) vmaFreeMemory(Allocator,Allocation); }
+	};
 	struct FrameBufferSpecificationForVulkan
 	{
 		std::vector<VkImageView>	ColorAttachments;
@@ -17,6 +24,10 @@ namespace GEngine
 	{
 	public:
 		VulkanFrameBuffer(const Ref<RenderPass>& renderPass, uint32_t width, uint32_t height);
+		VulkanFrameBuffer(const Ref<RenderPass>& renderPass,uint32_t width,uint32_t height,VkImage image,const Ref<VulkanTargetAliasAllocation>& owner);
+		bool IsMemoryAliased() const override { return bool(m_AliasAllocation); }
+		const Ref<VulkanTargetAliasAllocation>& GetAliasAllocation() const { return m_AliasAllocation; }
+		void ActivateAlias();
 		VulkanFrameBuffer(const Ref<FrameBuffer>& buffer, uint32_t width, uint32_t height);
 		VulkanFrameBuffer(const Ref<VulkanRenderPass>& renderPass, const FrameBufferSpecificationForVulkan spec, const RenderPassSpecificationForVulkan& renderpassSpec);
 		virtual ~VulkanFrameBuffer() override;
@@ -51,6 +62,8 @@ namespace GEngine
 		void CreateBuffer();
 		void ReleaseBuffer();
 		bool m_MultisampleInitialized = false;
+		Ref<VulkanTargetAliasAllocation> m_AliasAllocation;
+		bool m_AliasActivated=false;
 	private:
 		VkFramebuffer				m_FrameBuffer = VK_NULL_HANDLE;
 		Ref<VulkanRenderPass>		m_RenderPass = nullptr;

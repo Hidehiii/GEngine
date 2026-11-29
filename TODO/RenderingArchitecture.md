@@ -1,5 +1,14 @@
 # Rendering architecture refactor
 
+2026-11-29 RGBA8 target alias extension is implemented: one equal-extent,
+single-sample color pair per single-use graph. Dependency proof includes every
+A consumer before any B use. First-use clear and completion-safe view/framebuffer
+retirement are implemented on Vulkan/D3D12; GL/exclusive images reject.
+Debug/Release Vulkan normal/dedicated and D3D12 pass 640 generations/20 drains;
+GL/exclusive-image rejection, early shutdown and buffer/pool/unpooled/default/
+pipeline regressions pass. [ResourceOwnership](Rendering/ResourceOwnership.md)
+records evidence and bounded limitations.
+
 2026-11-29 storage-buffer alias-pair milestone is implemented and verified.
 Compile-time dependency reachability protects every predecessor/successor use;
 Vulkan VMA buffer aliases and D3D12 placed buffers use shared backing owners and
@@ -10,7 +19,7 @@ D3D12 each pass 640 generations/20 drains; GL/exclusive rejection controls pass.
 VMA proves one allocation for two alias buffers and returns to baseline 11 after
 held-sibling release. Pool/unpooled/default/pipeline matrices pass. Requirements
 halve per buffer pair, not total driver residency; detailed limits/evidence are
-in ResourceOwnership. Multiple pairs, texture/view aliases and pool combinations
+in ResourceOwnership. Multiple pairs, broader texture/view aliases and pool combinations
 remain separate future work.
 
 2026-11-29 authorized whole-resource reuse is implemented and verified.

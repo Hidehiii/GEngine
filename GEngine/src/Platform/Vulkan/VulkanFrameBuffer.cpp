@@ -38,6 +38,43 @@ namespace GEngine
 		try { CreateBuffer(); }
 		catch (...) { ReleaseBuffer(); throw; }
 	}
+	VulkanFrameBuffer::VulkanFrameBuffer(const Ref<RenderPass>& pass,uint32_t width,uint32_t height,
+		VkImage image,const Ref<VulkanTargetAliasAllocation>& owner) : m_AliasAllocation(owner)
+	{
+		m_Specification.RenderTargets=pass->GetSpecification().RenderTargets;
+		m_Specification.DepthStencil=FRAME_BUFFER_TEXTURE_FORMAT_NONE;
+		m_Specification.Samples=1;
+		m_Specification.Width=width;
+		m_Specification.Height=height;
+		m_RenderPass=std::dynamic_pointer_cast<VulkanRenderPass>(pass);
+		VkImageView view=VK_NULL_HANDLE;
+		try
+		{
+			Utils::CreateImageViews(VulkanContext::Get()->GetDevice(),image,VK_FORMAT_R8G8B8A8_UNORM,VK_IMAGE_VIEW_TYPE_2D,1,VK_IMAGE_ASPECT_COLOR_BIT,1,view);
+			m_RenderTargets.push_back(CreateRef<VulkanTexture2D>(VK_FORMAT_R8G8B8A8_UNORM,image,view,nullptr,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_ASPECT_COLOR_BIT,width,height));
+			m_RenderTargets.front()->MarkMemoryAliased();
+			m_Attachments.push_back(view);
+			m_ColorImages.push_back(image);
+			m_ColorImageAllocations.push_back(nullptr);
+			VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+			info.renderPass=m_RenderPass->GetRenderPass();
+			info.attachmentCount=1;
+			info.pAttachments=&view;
+			info.width=width; info.height=height; info.layers=1;
+			if (vkCreateFramebuffer(VulkanContext::Get()->GetDevice(),&info,nullptr,&m_FrameBuffer)!=VK_SUCCESS)
+				throw std::runtime_error("Failed to create alias framebuffer.");
+		}
+		catch (...)
+		{
+			if (view) vkDestroyImageView(VulkanContext::Get()->GetDevice(),view,nullptr);
+			throw;
+		}
+	}
+	void VulkanFrameBuffer::ActivateAlias()
+	{
+		if (!m_AliasAllocation || m_AliasActivated) throw std::invalid_argument("Alias targets are single-use.");
+		m_AliasActivated=true;
+	}
 	VulkanFrameBuffer::VulkanFrameBuffer(const Ref<FrameBuffer>& buffer, uint32_t width, uint32_t height)
 	{
 		m_Specification			= buffer->GetSpecification();
@@ -187,10 +224,11 @@ namespace GEngine
 			auto depthImages = std::move(m_DepthStencilImages);
 			auto depthAllocations = std::move(m_DepthStencilImageAllocations);
 			const VmaAllocator allocator = context->GetVmaAllocator();
+			auto alias=std::move(m_AliasAllocation);
 
 			context->RetireResource([frameBuffer, attachments = std::move(attachments), additionalAttachments = std::move(additionalAttachments),
 				colorImages = std::move(colorImages), colorAllocations = std::move(colorAllocations),
-				depthImages = std::move(depthImages), depthAllocations = std::move(depthAllocations), allocator](VkDevice device)
+				depthImages = std::move(depthImages), depthAllocations = std::move(depthAllocations), allocator, alias=std::move(alias)](VkDevice device) mutable
 			{
 				if (frameBuffer != VK_NULL_HANDLE)
 					vkDestroyFramebuffer(device, frameBuffer, nullptr);
@@ -200,18 +238,21 @@ namespace GEngine
 					vkDestroyImageView(device, imageView, nullptr);
 				for (size_t i = 0; i < colorImages.size(); ++i)
 				{
-					vmaDestroyImage(allocator, colorImages[i], colorAllocations[i]);
+					if (alias) vkDestroyImage(device,colorImages[i],nullptr);
+					else vmaDestroyImage(allocator, colorImages[i], colorAllocations[i]);
 				}
 				for (size_t i = 0; i < depthImages.size(); ++i)
 				{
 					vmaDestroyImage(allocator, depthImages[i], depthAllocations[i]);
 				}
+				alias.reset();
 			});
 		}
 		m_FrameBuffer = VK_NULL_HANDLE;
 	}
 	void VulkanFrameBuffer::SetRenderPassOperation(const RenderPassOperation& op)
 	{
+		if (IsMemoryAliased()) throw std::invalid_argument("Alias render-pass operations are immutable.");
 		auto spec		= m_RenderPass->GetSpecification();
 		spec.Operation	= op;
 		m_RenderPass	= std::dynamic_pointer_cast<VulkanRenderPass>(Graphics::GetRenderDevice().CreateRenderPass(spec));
@@ -222,6 +263,7 @@ namespace GEngine
 	}
 	void VulkanFrameBuffer::Begin(CommandBuffer* cmdBuffer, const Ref<RenderPass>& renderPass)
 	{
+		if (IsMemoryAliased() && !m_AliasActivated) throw std::invalid_argument("Alias target requires graph activation.");
 		ValidateRenderPass(renderPass);
 		const auto nativePass = std::dynamic_pointer_cast<VulkanRenderPass>(renderPass);
 		if (!nativePass) throw std::invalid_argument("A Vulkan render-pass override is required.");
