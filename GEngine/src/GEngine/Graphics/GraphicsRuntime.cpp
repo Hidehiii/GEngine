@@ -59,6 +59,16 @@ namespace GEngine
 			return;
 
 		WaitForIdle();
+		if (m_Initialized)
+		{
+			// Context command slots outlive GraphicsAPI. Release pooled leases while
+			// their device is still valid, after the existing shutdown completion wait.
+			const auto count=m_CommandBufferCount*m_FrameCount;
+			for (uint32_t i=0;i<count;++i)
+				for (auto command:{m_GraphicsAPI->GetGraphicsCommandBuffer(),m_GraphicsAPI->GetComputeCommandBuffer(),m_GraphicsAPI->GetTransferCommandBuffer()})
+				{ command->Begin(); command->End(); }
+			GE_CORE_TRACE("Graphics runtime released recorded owners before device shutdown.");
+		}
 
 		// Shared render objects own backend resources. The RenderSystem destroys
 		// this runtime before its Window, so the device/context remains valid here.

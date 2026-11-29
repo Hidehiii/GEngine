@@ -317,6 +317,21 @@ Statistics/representative PPMs live in each run's `Logs/TrianglePresent`.
 These captures precede OS/display scanout and can perturb GPU timing.
 ## Resource lifetime and retirement
 
+Add `--pool` to exercise the opt-in bounded whole-resource cache. Contract probes
+cover held owners, weak lease expiry, exact dimensions, import invalidation,
+oversized/count eviction, Clear generations and unwritten mip/layer rejection.
+GPU checks require array/buffer/image/target reuse, generation-specific pixels,
+final allocation-baseline restoration and normal shutdown with an unsubmitted
+recording retaining a lease after the caller drops its pool reference. Pool
+statistics count resource-factory creations, not every native driver allocation;
+payload budgets exclude driver overhead and pending-retirement/active resources.
+Debug/Release `--pool --epochs 20` four-backend matrices and dedicated Vulkan
+`--pool --exclusive --epochs 20` pass (build/resource-pool/final-* / exclusive-*).
+Each run verifies 2560 pooled requests with 355..392 factory creations, zero final
+cache/retirement/active counts, native diagnostics and baseline restoration where
+supported. Default/unpooled/pipeline matrices pass separately. These are bounded
+correctness and reuse checks, not performance benchmarks or total-VRAM claims.
+
 Run `python -B Tests/ResourceLifetime.py <native-FrameGraphTriangle.exe>
 --logs build/lifetime-regression/<configuration>` separately in Debug/Release.
 The four-backend matrix checks recording/discard owners, 96 graph generations,

@@ -1,5 +1,15 @@
 # Rendering architecture refactor
 
+2026-11-29 authorized whole-resource reuse is implemented and verified.
+Opt-in RenderGraphResourcePool leases, exact keys, per-range physical states,
+all-queue completion capture, bounded cache/eviction and explicit invalidation
+are owned by ResourceOwnership. Existing graphs stay unpooled; memory aliasing
+is excluded. Debug/Release four-backend 640-generation/20-drain pool tests and
+Vulkan dedicated exclusive tests pass. Each 2560-request workload needs only
+355..392 pool-factory creations; final Clear restores Vulkan's allocation baseline.
+Unpooled/default/pipeline regression matrices also pass. Detailed limits and
+evidence are in ResourceOwnership; memory aliasing remains a separate open item.
+
 2026-11-29 bounded lifetime regression is complete under ResourceOwnership.
 Direct state-transition recursion and barrier-only recording owner loss were
 reproduced independently in Vulkan; typed forwarding/recording retention repairs

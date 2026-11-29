@@ -505,6 +505,12 @@ namespace GEngine
 		D3D12Context::Get()->WaitForFence(COMMAND_BUFFER_TYPE_TRANSFER);
 		D3D12Context::Get()->WaitForTrackedSubmissions();
 	}
+	std::function<bool()> D3D12GraphicsAPI::CaptureSubmittedWork()
+	{
+		auto* context=D3D12Context::Get();
+		const auto serial=context->m_LastSubmission;
+		return [context, serial]() { context->CollectDeferredReleases(); return context->m_CompletedSubmission>=serial; };
+	}
 	RenderDevice::LifetimeDiagnostics D3D12GraphicsAPI::PollLifetimeDiagnostics()
 	{
 		auto* context = D3D12Context::Get();

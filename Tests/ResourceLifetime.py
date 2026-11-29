@@ -10,7 +10,7 @@ import time
 from D3D12QueueRegression import sample
 
 
-def run(executable, directory, api, dedicated, epochs, exclusive):
+def run(executable, directory, api, dedicated, epochs, exclusive, pool=False):
     root=Path(__file__).resolve().parents[1]
     directory.mkdir(parents=True,exist_ok=True)
     shutil.copytree(root/'Example/FrameGraphTriangle/Assets',directory/'Assets',dirs_exist_ok=True)
@@ -24,6 +24,7 @@ def run(executable, directory, api, dedicated, epochs, exclusive):
                GENGINE_D3D12_DEBUG_LAYER='1')
     if exclusive:
         env.update(GENGINE_VULKAN_EXCLUSIVE_TRANSFER_IMAGES='1',GENGINE_VULKAN_EXCLUSIVE_COMPUTE_BUFFERS='1')
+    if pool: env['GENGINE_EXAMPLE_POOL_CHECK']='1'
     samples=[]
     start=time.monotonic()
     with (directory/'stdout.log').open('wb') as out, (directory/'stderr.log').open('wb') as err:
@@ -53,6 +54,9 @@ def run(executable, directory, api, dedicated, epochs, exclusive):
     log=(directory/'Logs/GEngine.log').read_text(encoding='utf-8',errors='replace')
     if process.returncode or 'Lifetime recording/discard owner check passed.' not in log or f'Lifetime regression passed: {epochs*32} generations, {epochs} epochs' not in log:
         raise RuntimeError(f'Lifetime scenario incomplete (exit {process.returncode}): {directory}')
+    if pool and ('Pool contracts passed:' not in log or 'Pool regression passed:' not in log or log.count('Pool epoch ')!=epochs
+                 or 'Pool shutdown lease probe armed' not in log or 'released recorded owners before device shutdown' not in log):
+        raise RuntimeError(f'Pool reuse/eviction evidence incomplete: {directory}')
     if log.count(' drained: probes=0, pending=0, retired=0,')!=epochs:
         raise RuntimeError(f'Missing drained epoch evidence: {directory}')
     if any(marker in log for marker in ('Validation layer:','D3D12 Error:','D3D12 Warning:','GL_INVALID_')):
@@ -70,6 +74,7 @@ def main():
     parser.add_argument('--epochs',default=3,type=int)
     parser.add_argument('--backend',choices=('OpenGL','Vulkan','VulkanDedicated','D3D12'))
     parser.add_argument('--exclusive',action='store_true')
+    parser.add_argument('--pool',action='store_true',help='Exercise opt-in whole-resource reuse and bounded eviction')
     args=parser.parse_args()
     if not 3<=args.epochs<=200: parser.error('--epochs must be 3..200')
     if args.exclusive and args.backend not in ('Vulkan','VulkanDedicated'): parser.error('--exclusive requires a Vulkan backend')
@@ -77,7 +82,7 @@ def main():
     if not executable.is_file(): parser.error('Executable does not exist')
     for name,api,dedicated in (('OpenGL',1,False),('Vulkan',2,False),('VulkanDedicated',2,True),('D3D12',3,False)):
         if args.backend and args.backend!=name: continue
-        run(executable,args.logs.resolve()/name,api,dedicated,args.epochs,args.exclusive)
+        run(executable,args.logs.resolve()/name,api,dedicated,args.epochs,args.exclusive,args.pool)
 
 
 if __name__=='__main__': main()

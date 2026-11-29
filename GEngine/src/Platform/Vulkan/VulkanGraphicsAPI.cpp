@@ -801,6 +801,12 @@ namespace GEngine
 	{
 		VulkanContext::Get()->WaitForIdle();
 	}
+	std::function<bool()> VulkanGraphicsAPI::CaptureSubmittedWork()
+	{
+		auto* context=VulkanContext::Get();
+		const auto serial=context->m_LastSubmission;
+		return [context, serial]() { context->CollectDeferredReleases(); return context->m_CompletedSubmission>=serial; };
+	}
 	RenderDevice::LifetimeDiagnostics VulkanGraphicsAPI::PollLifetimeDiagnostics()
 	{
 		auto* context = VulkanContext::Get();

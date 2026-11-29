@@ -14,12 +14,20 @@
 
 namespace GEngine
 {
+	void RenderGraph::SetResourcePool(const Ref<RenderGraphResourcePool>& pool)
+	{
+		if (!m_Resources.empty() || !m_Passes.empty() || !m_Targets.empty())
+			throw std::invalid_argument("Select a resource pool only on an empty graph.");
+		if (pool && &pool->m_Device!=&Graphics::GetRenderDevice())
+			throw std::invalid_argument("Render graph resource pool belongs to another device.");
+		m_ResourcePool=pool;
+	}
 	namespace
 	{
 		uint64_t RangeEnd(uint32_t base, uint32_t count)
 		{
 			return count == RenderGraph::SubresourceRange::All
-				? std::numeric_limits<uint64_t>::max()
+				? std::numeric_limits<uint32_t>::max()
 				: static_cast<uint64_t>(base) + count;
 		}
 
@@ -65,7 +73,7 @@ namespace GEngine
 					source.BaseArrayLayer, source.ArrayLayerCount });
 			const uint64_t intersectionMipEnd = static_cast<uint64_t>(intersection.BaseMipLevel) + intersection.MipLevelCount;
 			if (intersectionMipEnd < sourceMipEnd)
-				result.push_back({ intersection.BaseMipLevel, static_cast<uint32_t>(sourceMipEnd - intersectionMipEnd),
+				result.push_back({ static_cast<uint32_t>(intersectionMipEnd), static_cast<uint32_t>(sourceMipEnd - intersectionMipEnd),
 					source.BaseArrayLayer, source.ArrayLayerCount });
 			if (source.BaseArrayLayer < intersection.BaseArrayLayer)
 				result.push_back({ intersection.BaseMipLevel, intersection.MipLevelCount,
@@ -73,7 +81,7 @@ namespace GEngine
 			const uint64_t intersectionLayerEnd = static_cast<uint64_t>(intersection.BaseArrayLayer) + intersection.ArrayLayerCount;
 			if (intersectionLayerEnd < sourceLayerEnd)
 				result.push_back({ intersection.BaseMipLevel, intersection.MipLevelCount,
-					intersection.BaseArrayLayer, static_cast<uint32_t>(sourceLayerEnd - intersectionLayerEnd) });
+					static_cast<uint32_t>(intersectionLayerEnd), static_cast<uint32_t>(sourceLayerEnd - intersectionLayerEnd) });
 			return result;
 		}
 
@@ -250,6 +258,25 @@ namespace GEngine
 	{
 		if (!completion) throw std::invalid_argument("Graph execution requires a completion submission.");
 		if (!m_IsCompiled && !Compile()) throw std::runtime_error("Render graph contains a dependency cycle.");
+		std::vector<ResourceTransition> poolPreparations;
+		if (m_ResourcePool)
+		{
+			for (ResourceHandle index=0;index<m_Resources.size();++index)
+			{
+				auto& resource=m_Resources[index];
+				if (!resource.PoolLease || resource.Lifetime.FirstUse==InvalidPass ||
+					m_Passes[resource.Lifetime.FirstUse].Queue!=COMMAND_BUFFER_TYPE_COMPUTE) continue;
+				for (const auto& state:resource.PhysicalStates)
+					if (state.Usage.State!=ResourceState::ShaderWrite)
+					{
+						const GraphicsResourceUsage writable{ResourceState::ShaderWrite,GraphicsPipelineStage::Graphics,GraphicsResourceAccess::ReadWrite};
+						poolPreparations.push_back({index,state.Usage,writable,state.Range});
+					}
+			}
+			BuildResourceTransitions(poolPreparations);
+			for (auto& resource:m_Resources)
+				if (resource.PoolLease) resource.PoolLease->Data.ValidRecording=false;
+		}
 		std::vector<Ref<CommandBuffer>> commands(m_Passes.size());
 		std::vector<Ref<CommandBuffer>> transitionCommands(m_Passes.size());
 		std::vector<bool> computePreparations(m_Passes.size(), false);
@@ -292,7 +319,7 @@ namespace GEngine
 		// Each dedicated transfer pass needs one graphics command to establish
 		// copy states before its copy queue submission. OpenGL uses that slot for
 		// the copy itself on the single graphics context.
-		if (graphicsCount + transferCount + computePreparationCount + 1 > Graphics::GetCommandBufferCount() ||
+		if (graphicsCount + transferCount + computePreparationCount + 1 + (poolPreparations.empty()?0:1) > Graphics::GetCommandBufferCount() ||
 			computeCount > Graphics::GetCommandBufferCount() || transferCount > Graphics::GetCommandBufferCount())
 			throw std::invalid_argument("Graph exceeds the configured per-frame command-buffer capacity.");
 		for (auto handle : m_ExecutionOrder)
@@ -312,6 +339,7 @@ namespace GEngine
 					throw std::runtime_error("Graph backend did not provide a graphics preparation command buffer.");
 			}
 		}
+		auto poolPreparation=poolPreparations.empty() ? Ref<CommandBuffer>{} : Graphics::GetGraphicsCommandBuffer();
 		// Register every edge before submitting its producer. Binary semaphore
 		// backends require one independently consumable signal per edge.
 		for (auto handle : m_ExecutionOrder)
@@ -321,10 +349,22 @@ namespace GEngine
 			std::sort(dependencies.begin(), dependencies.end());
 			dependencies.erase(std::unique(dependencies.begin(), dependencies.end()), dependencies.end());
 			auto& firstCommand = transitionCommands[handle] ? transitionCommands[handle] : commands[handle];
+			if (poolPreparation) Graphics::SetCommandsBarrier(poolPreparation,firstCommand);
 			for (auto dependency : dependencies) Graphics::SetCommandsBarrier(commands[dependency], firstCommand);
 			if (transitionCommands[handle]) Graphics::SetCommandsBarrier(transitionCommands[handle], commands[handle]);
 			auto finalSubmission = completion;
 			Graphics::SetCommandsBarrier(commands[handle], finalSubmission);
+		}
+		if (poolPreparation)
+		{
+			// D3D12 compute lists cannot transition a previous pixel-shader state.
+			// Establish storage state on graphics before any first compute consumer.
+			poolPreparation->Begin();
+			for (const auto& transition:poolPreparations)
+				Graphics::TransitionResource(poolPreparation,m_Resources[transition.Resource].Object,
+					transition.Before,transition.After,transition.Range);
+			poolPreparation->End();
+			Graphics::GetRenderDevice().GetQueue(poolPreparation->GetType()).Submit(poolPreparation);
 		}
 		for (auto handle : m_ExecutionOrder)
 		{
@@ -397,6 +437,19 @@ namespace GEngine
 			command->End();
 			Graphics::GetRenderDevice().GetQueue(command->GetType()).Submit(command);
 		}
+		if (m_ResourcePool)
+			for (size_t index=0;index<m_Resources.size();++index)
+			{
+				auto& resource=m_Resources[index];
+				if (!resource.PoolLease) continue;
+				auto& entry=resource.PoolLease->Data;
+				entry.States.resize(std::max(entry.States.size(),size_t(resource.PoolSlot)+1));
+				entry.States[resource.PoolSlot]=m_FinalStates[index];
+				resource.PhysicalStates=m_FinalStates[index];
+			}
+		if (m_ResourcePool)
+			for (auto& resource:m_Resources)
+				if (resource.PoolLease) resource.PoolLease->Data.ValidRecording=true;
 	}
 	void RenderGraph::ValidateVersion(ResourceVersion version) const
 	{
@@ -494,6 +547,7 @@ namespace GEngine
 	RenderGraph::ResourceHandle RenderGraph::ImportExternalResource(std::string name, const Ref<GraphicsResource>& resource, ResourceState initialState)
 	{
 		GE_CORE_ASSERT(resource, "External render-graph resources require an engine resource.");
+		if (resource) resource->InvalidateTransientReuse();
 		const auto handle = ImportResource(std::move(name), initialState);
 		m_Resources[handle].Object = resource;
 		if (resource->GetResourceType() == GraphicsResourceType::Texture)
@@ -532,6 +586,7 @@ namespace GEngine
 		const auto handle = ImportResource(std::move(name), initialState);
 		auto& resource = m_Resources[handle];
 		resource.IsTransient = true;
+		resource.PoolKey={0,description.Width,description.Height,1,description.MipLevelCount,static_cast<uint32_t>(description.Format)};
 		resource.AllowedStates = { ResourceState::ShaderRead, ResourceState::CopySource, ResourceState::CopyDestination };
 		SetSubresourceMetadata(handle, { description.MipLevelCount, description.ArrayLayerCount });
 		resource.Create = [description]()
@@ -550,6 +605,7 @@ namespace GEngine
 		const auto handle = ImportResource(std::move(name), initialState);
 		auto& resource = m_Resources[handle];
 		resource.IsTransient = true;
+		resource.PoolKey={1,description.Width,description.Height,description.ArrayLayerCount,description.MipLevelCount,static_cast<uint32_t>(description.Format)};
 		resource.AllowedStates = { ResourceState::ShaderRead, ResourceState::CopySource, ResourceState::CopyDestination };
 		SetSubresourceMetadata(handle, { description.MipLevelCount, description.ArrayLayerCount });
 		resource.Create = [description]()
@@ -566,6 +622,8 @@ namespace GEngine
 		const auto handle = ImportResource(std::move(name), initialState);
 		auto& resource = m_Resources[handle];
 		resource.IsTransient = true;
+		resource.PoolKey.Kind=2;
+		resource.PoolKey.Bytes=description.Size;
 		resource.AllowedStates = { ResourceState::ShaderRead, ResourceState::ShaderWrite, ResourceState::CopyDestination };
 		resource.Create = [description]()
 		{
@@ -582,6 +640,7 @@ namespace GEngine
 		const auto handle = ImportResource(std::move(name), initialState);
 		auto& resource = m_Resources[handle];
 		resource.IsTransient = true;
+		resource.PoolKey={3,description.Width,description.Height,description.ArrayLayerCount,description.MipLevelCount,static_cast<uint32_t>(description.Format)};
 		resource.AllowedStates = { ResourceState::ShaderRead, ResourceState::ShaderWrite, ResourceState::CopyDestination };
 		SetSubresourceMetadata(handle, { description.MipLevelCount, description.ArrayLayerCount });
 		resource.Create = [description]()
@@ -677,6 +736,11 @@ namespace GEngine
 			if (!target.Specification.Subpasses.empty() && !capabilities.Subpasses)
 				throw std::invalid_argument("Render-graph subpasses are not supported by the active backend.");
 			Graphics::GetRenderDevice().ValidateRenderTarget(target.Specification, target.Width, target.Height);
+			if (m_ResourcePool && !target.Object &&
+				(target.Specification.Operation.ColorBegin==RENDER_PASS_BEGINE_OP_LOAD ||
+				 (target.Specification.DepthStencil!=FRAME_BUFFER_TEXTURE_FORMAT_NONE &&
+				  target.Specification.Operation.DepthStencilBegin==RENDER_PASS_BEGINE_OP_LOAD)))
+				throw std::invalid_argument("A new pooled target cannot LOAD undefined transient contents.");
 		}
 		CreateTransientResources();
 		for (auto& target : m_Targets)
@@ -684,11 +748,33 @@ namespace GEngine
 			if (!target.Object)
 			{
 				auto& device = Graphics::GetRenderDevice();
-				const auto renderPass = device.CreateRenderPass(target.Specification);
-				target.Object = device.CreateFrameBuffer(renderPass, target.Width, target.Height);
+				if (m_ResourcePool)
+				{
+					RenderGraphResourcePool::Key key{4,target.Width,target.Height};
+					key.Target=target.Specification;
+					target.PoolLease=m_ResourcePool->Acquire(key,[&]()
+					{
+						RenderGraphResourcePool::Entry entry;
+						entry.Target=device.CreateFrameBuffer(device.CreateRenderPass(target.Specification),target.Width,target.Height);
+						return entry;
+					});
+					target.Object=Ref<FrameBuffer>(target.PoolLease,target.PoolLease->Data.Target.get());
+				}
+				else target.Object = device.CreateFrameBuffer(device.CreateRenderPass(target.Specification), target.Width, target.Height);
 			}
 			for (uint32_t i = 0; i < target.Colors.size(); ++i)
-				m_Resources[target.Colors[i]].Object = target.Object->GetRenderTarget(i);
+			{
+				auto& resource=m_Resources[target.Colors[i]];
+				auto view=target.Object->GetRenderTarget(i);
+				resource.Object=Ref<Texture2D>(target.Object,view.get());
+				if (target.PoolLease && !resource.PoolLease)
+				{
+					resource.PoolLease=target.PoolLease;
+					resource.PoolSlot=i;
+					const auto& states=target.PoolLease->Data.States;
+					if (i<states.size()) resource.PhysicalStates=states[i];
+				}
+			}
 		}
 		BuildResourceTransitions();
 		m_IsCompiled = true;
@@ -697,6 +783,7 @@ namespace GEngine
 
 	void RenderGraph::Execute(FrameContext& frameContext)
 	{
+		if (m_ResourcePool) throw std::invalid_argument("Pooled graphs require ExecuteGpu and declared GPU accesses.");
 		for (const auto& pass : m_Passes)
 			if (pass.Record) throw std::invalid_argument("Recording passes require ExecuteGpu.");
 		if (!m_IsCompiled && !Compile())
@@ -730,6 +817,7 @@ namespace GEngine
 		m_Targets.clear();
 		m_ExecutionOrder.clear();
 		m_IsCompiled = false;
+		m_FinalStates.clear();
 	}
 
 	void RenderGraph::AddResourceDependency(PassHandle pass, ResourceHandle resource, bool isWrite, const SubresourceRange& range)
@@ -826,20 +914,33 @@ namespace GEngine
 				continue;
 
 			GE_CORE_ASSERT(resource.Create, "Transient render-graph resource is missing a creation callback.");
-			resource.Object = resource.Create();
+			if (m_ResourcePool)
+			{
+				resource.PoolLease=m_ResourcePool->Acquire(resource.PoolKey,[&]()
+				{
+					RenderGraphResourcePool::Entry entry;
+					entry.Resource=resource.Create();
+					return entry;
+				});
+				resource.Object=Ref<GraphicsResource>(resource.PoolLease,resource.PoolLease->Data.Resource.get());
+				if (!resource.PoolLease->Data.States.empty()) resource.PhysicalStates=resource.PoolLease->Data.States[0];
+			}
+			else resource.Object = resource.Create();
 			GE_CORE_ASSERT(resource.Object, "Transient render-graph resource creation failed.");
 		}
 	}
 
 	void RenderGraph::ValidateResourceAccesses() const
 	{
-		std::vector<bool> initialized(m_Resources.size(), false);
+		std::vector<std::vector<SubresourceRange>> uninitialized(m_Resources.size());
 		for (ResourceHandle i = 0; i < m_Resources.size(); ++i)
 		{
 			const auto& resource = m_Resources[i];
 			if (resource.IsTransient && resource.InitialState != ResourceState::Undefined)
 				throw std::invalid_argument("Transient resource must start Undefined: " + resource.Name);
-			initialized[i] = !resource.IsTransient && !resource.IsAttachment;
+			if (resource.IsTransient || resource.IsAttachment)
+				uninitialized[i].push_back(resource.HasSubresourceMetadata ?
+					SubresourceRange{0,resource.SubresourceMetadata.MipLevelCount,0,resource.SubresourceMetadata.ArrayLayerCount} : SubresourceRange{});
 		}
 		for (const auto pass : m_ExecutionOrder)
 		{
@@ -855,20 +956,27 @@ namespace GEngine
 					throw std::invalid_argument("Write declared with a read-only state: " + resource.Name);
 				if (!access.IsWrite && access.Usage.State == ResourceState::CopyDestination)
 					throw std::invalid_argument("Read declared with a write-only state: " + resource.Name);
-				if (!access.IsWrite && !initialized[access.Resource])
-					throw std::invalid_argument("Transient resource read before first write: " + resource.Name);
-				if (access.IsWrite) initialized[access.Resource] = true;
+				if (!access.IsWrite)
+					for (const auto& range:uninitialized[access.Resource])
+						if (RangesOverlap(range,access.Range))
+							throw std::invalid_argument("Transient resource read before first write: " + resource.Name);
+				if (access.IsWrite)
+				{
+					std::vector<SubresourceRange> remaining;
+					for (const auto& range:uninitialized[access.Resource])
+					{
+						auto pieces=SubtractRange(range,access.Range);
+						remaining.insert(remaining.end(),pieces.begin(),pieces.end());
+					}
+					uninitialized[access.Resource]=std::move(remaining);
+				}
 			}
 		}
 	}
 
-	void RenderGraph::BuildResourceTransitions()
+	void RenderGraph::BuildResourceTransitions(const std::vector<ResourceTransition>& preparations)
 	{
-		struct SubresourceUsage
-		{
-			GraphicsResourceUsage Usage;
-			SubresourceRange Range;
-		};
+		using SubresourceUsage=RenderGraphResourcePool::UsageRange;
 		auto fullRange = [](const Resource& resource)
 		{
 			return resource.HasSubresourceMetadata
@@ -894,8 +1002,11 @@ namespace GEngine
 			auto& resource = m_Resources[index];
 			states[index].push_back({ { resource.InitialState, GraphicsPipelineStage::All,
 				GraphicsResourceAccess::ReadWrite }, fullRange(resource) });
+			if (!resource.PhysicalStates.empty()) states[index]=resource.PhysicalStates;
 			resource.Lifetime = { InvalidPass, InvalidPass, resource.InitialState };
 		}
+		for (const auto& preparation:preparations)
+			replaceRangeState(states[preparation.Resource],preparation.Range,preparation.After);
 
 		for (const PassHandle pass : m_ExecutionOrder)
 		{
@@ -936,6 +1047,7 @@ namespace GEngine
 					m_Resources[color].Lifetime.FinalState = ResourceState::ShaderRead;
 				}
 		}
+		m_FinalStates=std::move(states);
 	}
 
 	bool RenderGraph::Visit(PassHandle pass, std::vector<uint8_t>& states)

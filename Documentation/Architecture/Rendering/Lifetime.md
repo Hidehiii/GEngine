@@ -1,5 +1,58 @@
 ## GPU resource lifetime
 
+Implemented opt-in whole-resource pool (2026-11-29) with device-bound
+leases, all-queue completion polling and bounded cached count/estimated payload.
+Retained views extend leases. Per-range physical states survive reuse while
+logical transient contents remain undefined. Imports/unknown external mutation
+invalidate reuse; partial recordings are evicted. Pending eviction retains
+owners through completion. Pool shutdown may wait exceptionally, never per frame.
+Memory aliasing is out of scope. Tracking: TODO/Rendering/ResourceOwnership.md.
+RenderGraphResourcePool uses
+aliasing shared-owner leases around entire native resources, not memory aliases.
+Exact keys include all factory parameters and render-pass specifications. Native
+views retaining original framebuffer owners also block checkout. Graph imports
+invalidate the shared reuse guard. Successful GPU recording commits per-range
+physical states; incomplete recording is ineligible. Logical initialization is
+validated per mip/layer independently of reused physical contents. New pooled
+targets reject LOAD. Count/payload limits apply to cached entries; evicted owners
+await completion separately and active leases remain application-owned. Clear
+also invalidates outstanding generations. All methods/leases are render-thread
+owned; the device/context must outlive them. CaptureSubmittedWork uses immutable
+Vulkan/D3D12 all-queue serial watermarks and OpenGL GLsync with zero-time polling.
+The new unwritten-layer probe exposed incorrect trailing coordinates in graph
+range subtraction; both mip and layer remainders now begin after the removed
+intersection. Independent negative probes protect logical initialization and
+the same per-range bookkeeping used for physical state restoration.
+Whole-range virtual ends use the 32-bit public sentinel so subtraction does not
+manufacture zero-sized remainder ranges. Runtime shutdown resets already-idle
+graphics/compute/transfer slots before destroying GraphicsAPI, releasing any pool
+leases while their device remains valid. The example arms an unsubmitted recording
+whose lease outlives both caller and pool references, exercising this order.
+Reused storage with a non-storage previous state receives a graphics preparation
+submission before first compute use; existing queue dependency edges order it
+before consumers. This handles D3D12's graphics-only pixel-read state transitions
+without CPU waits and preserves Vulkan/OpenGL semantics. The dedicated exclusive
+buffer mode stays in its required storage state and needs no such normalization.
+
+Verification: Debug/Release engine and both rendering examples build; Premake
+generation discovers the new source/header using existing globs. Four separate
+backend runs per build each pass 640 generations/20 drains. Dedicated Vulkan
+exclusive ownership passes another 640/20 in each build. The 2560 pooled
+requests create 355 objects on GL, 373 on D3D12, 390 on Vulkan shared/dedicated;
+exclusive Release creates 392. Remaining requests reuse completed objects.
+Cache endpoints remain within 96 entries/1 MiB estimated payload; final Clear
+leaves zero active/cached/retiring entries and Vulkan returns to 12 allocations.
+Generation-specific GPU pixels, raw lease/format/mip probes, retained native-owner
+views, discard invalidation and shutdown recording all pass. Native diagnostics
+are clean except named negative cycle checks and known GL performance notices.
+Default triangle, unpooled lifetime and pipeline-asset matrices pass separately
+on all four variants in both builds. Evidence: build/resource-pool/{final,
+exclusive,default,unpooled,pipeline}-{Debug,Release}. No timing/speedup or total
+VRAM reduction is claimed: counts describe pooled factory objects; driver memory
+overhead, active leases and pending eviction are outside the cache payload cap.
+GL/D3D12 total native allocation census and indefinite memory stability remain
+unverified. No new native resource usages or memory aliases are introduced.
+
 Implemented bounded lifetime regression (2026-11-29), owned by
 [ResourceOwnership](../../../TODO/Rendering/ResourceOwnership.md). Graph
 first/last-use metadata describes graph usage, not native completion.

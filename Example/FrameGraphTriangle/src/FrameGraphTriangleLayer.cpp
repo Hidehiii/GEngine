@@ -1,6 +1,7 @@
 #include "FrameGraphTriangleLayer.h"
 #include "MsaaChecks.h"
 #include "LifetimeChecks.h"
+#include "PoolChecks.h"
 #include <GEngine/Graphics/Texture.h>
 #include <GEngine/Renderer/RenderGraph.h>
 #include <array>
@@ -36,9 +37,19 @@ namespace GEngine
 		ImGui::End();
 	}
 
-	void FrameGraphTriangleLayer::OnAttach()
+	void FrameGraphTriangleLayer::OnAttach() try
 	{
 		if (std::getenv("GENGINE_EXAMPLE_LIFETIME_CHECK")) CheckLifetimeRecording();
+		if (std::getenv("GENGINE_EXAMPLE_POOL_CHECK"))
+		{
+			try { CheckResourcePoolContracts(); }
+			catch (const std::exception& error)
+			{
+				GE_ERROR("Pool contract failed: {}",error.what());
+				Log::GetClientLogger()->flush();
+				throw;
+			}
+		}
 		if (m_ConstantColorPair && (!std::getenv("GENGINE_EXAMPLE_NO_REPLACEMENT") || m_SlowColor || m_MotionOnly))
 			throw std::invalid_argument("CONSTANT_COLOR_PAIR requires NO_REPLACEMENT and conflicts with SLOW_COLOR/MOTION_ONLY.");
 		if (std::getenv("GENGINE_VULKAN_TRIANGLE_PRESENT_CHECK") && Graphics::GetGraphicsAPI() != GRAPHICS_API_VULKAN)
@@ -686,6 +697,13 @@ namespace GEngine
 			GraphicsPipelineStage::FragmentShader, { 0, 1, 0, 1 });
 		m_Graph.Read(layerReaders, sourceResource, RenderGraph::ResourceState::ShaderRead,
 			GraphicsPipelineStage::FragmentShader);
+	}
+
+	catch (const std::exception& error)
+	{
+		GE_ERROR("FrameGraphTriangle initialization failed: {}",error.what());
+		Log::GetClientLogger()->flush();
+		throw;
 	}
 
 	void FrameGraphTriangleLayer::OnUpdate()

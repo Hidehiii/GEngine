@@ -6,6 +6,7 @@
 #include "GEngine/Graphics/ImageFormat.h"
 #include "GEngine/Graphics/GraphicsResource.h"
 #include <stdexcept>
+#include <functional>
 
 namespace GEngine
 {
@@ -53,6 +54,9 @@ namespace GEngine
 	class GENGINE_API RenderDevice
 	{
 	public:
+		// Captures all work submitted so far; query never waits for the GPU.
+		// Queries must be destroyed before the device and used on the render thread.
+		virtual std::function<bool()> CaptureSubmittedWork() = 0;
 		struct LifetimeDiagnostics
 		{
 			bool ImmediateExecution = false;

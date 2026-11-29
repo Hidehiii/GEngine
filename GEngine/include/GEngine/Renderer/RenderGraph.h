@@ -4,6 +4,7 @@
 #include "GEngine/Graphics/GraphicsCommon.h"
 #include "GEngine/Graphics/ImageFormat.h"
 #include "GEngine/Renderer/FrameContext.h"
+#include "GEngine/Renderer/RenderGraphResourcePool.h"
 
 #include <functional>
 #include <string>
@@ -23,6 +24,8 @@ namespace GEngine
 	class GENGINE_API RenderGraph
 	{
 	public:
+		// Select only while the graph is empty. The shared pool must use this device.
+		void SetResourcePool(const Ref<RenderGraphResourcePool>& pool);
 		using PassHandle = uint32_t;
 		using ResourceHandle = uint32_t;
 		using TargetHandle = uint32_t;
@@ -199,6 +202,10 @@ namespace GEngine
 			std::vector<VersionInfo> Versions;
 			bool HasSubresourceMetadata = false;
 			GraphicsSubresourceMetadata SubresourceMetadata{};
+			RenderGraphResourcePool::Key PoolKey;
+			Ref<RenderGraphResourcePool::Lease> PoolLease;
+			uint32_t PoolSlot=0;
+			std::vector<RenderGraphResourcePool::UsageRange> PhysicalStates;
 		};
 
 		struct ResourceTransition
@@ -227,6 +234,7 @@ namespace GEngine
 			uint32_t Width, Height;
 			std::vector<ResourceHandle> Colors;
 			Ref<FrameBuffer> Object;
+			Ref<RenderGraphResourcePool::Lease> PoolLease;
 		};
 
 		void AddResourceDependency(PassHandle pass, ResourceHandle resource, bool isWrite, const SubresourceRange& range);
@@ -238,7 +246,7 @@ namespace GEngine
 		void BuildVersionDependencies();
 		void CreateTransientResources();
 		void ValidateResourceAccesses() const;
-		void BuildResourceTransitions();
+		void BuildResourceTransitions(const std::vector<ResourceTransition>& preparations = {});
 		bool Visit(PassHandle pass, std::vector<uint8_t>& states);
 		static RenderPassSpecification CreateRenderPassSpecification(const AttachmentSpecification& specification);
 		static void ValidateAttachmentSpecification(const AttachmentSpecification& specification);
@@ -253,5 +261,7 @@ namespace GEngine
 		bool m_IsCompiled = false;
 		bool m_SupportsIndependentSubresourceScheduling = false;
 		uint64_t m_Generation = 1;
+		Ref<RenderGraphResourcePool> m_ResourcePool;
+		std::vector<std::vector<RenderGraphResourcePool::UsageRange>> m_FinalStates;
 	};
 }

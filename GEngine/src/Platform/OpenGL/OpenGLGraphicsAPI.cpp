@@ -158,6 +158,19 @@ namespace GEngine
 	{
 		glFinish();
 	}
+	std::function<bool()> OpenGLGraphicsAPI::CaptureSubmittedWork()
+	{
+		const auto fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+		if (!fence) throw std::runtime_error("OpenGL completion fence creation failed.");
+		auto owner = std::shared_ptr<void>(fence, [](void* value) { glDeleteSync(static_cast<GLsync>(value)); });
+		glFlush();
+		return [owner]()
+		{
+			const auto status = glClientWaitSync(static_cast<GLsync>(owner.get()), 0, 0);
+			if (status == GL_WAIT_FAILED) throw std::runtime_error("OpenGL completion poll failed.");
+			return status == GL_ALREADY_SIGNALED || status == GL_CONDITION_SATISFIED;
+		};
+	}
 	RenderDevice::LifetimeDiagnostics OpenGLGraphicsAPI::PollLifetimeDiagnostics()
 	{
 		LifetimeDiagnostics result;

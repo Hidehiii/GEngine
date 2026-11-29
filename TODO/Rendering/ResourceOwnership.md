@@ -252,17 +252,89 @@ aliasing or general external-queue ownership.
       pass the four-backend 96-generation matrix again (runner-final-verified).
       Failure-evidence cleanup was observed in runner-final/OpenGL. Final diff
       whitespace review passes; no agent-started build or test remains active.
-- [ ] Add resource pooling and aliasing only after lifetime tracking is tested.
+- [x] Bounded whole-resource pooling after lifetime regression (2026-11-29).
+      Authorized milestone: implement opt-in bounded whole-
+      resource reuse, excluding memory aliasing. Pool keys include resource kind,
+      extent, format, layers/mips, fixed usages and complete target specification.
+      Device-bound leases keep external owners/views alive; only released leases
+      with completed all-queue work are eligible. Preserve per-range final states;
+      reject read-before-write independently of physical reuse. Imported or
+      explicitly invalidated resources and incomplete recordings are not reused.
+      Bound cached count/estimated payload bytes, defer pending eviction until
+      completion, and document exceptional shutdown waits. Acceptance: real GPU
+      compute/image/texture copies and target reuse, held-owner/view exclusions,
+      size/key mismatches, capacity/clear/shutdown, fewer native creations after
+      warmup, clean Debug/Release builds and four backend runs including Vulkan
+      dedicated ownership. No per-frame idle or required work inside assertions.
+      Pool contract probe reproduced a prerequisite range-analysis defect:
+      writing array layer 0 then reading unwritten layer 1 was accepted
+      (build/resource-pool/range-Debug/OpenGL). SubtractRange places trailing
+      mip/layer remainders at the intersection start instead of its end. Repair
+      both coordinates and retain independent layer/mip negative probes before
+      accepting per-range state reuse. Initial/diagnostic runs are failed evidence.
+      The all-range sentinel also used UINT64_MAX despite 32-bit count fields;
+      subtraction manufactured zero-sized remainders for whole-buffer accesses.
+      Keep its virtual end at UINT32_MAX, consistent with the public sentinel,
+      and recheck existing same-state hazard and range-transition assertions.
+      Shutdown inspection: command slots live in native contexts beyond the
+      GraphicsAPI device object's destruction. Pool leases in dropped recordings
+      must be released while the device is still alive. Drain/reset the already-
+      idle command slots during runtime shutdown, before deleting GraphicsAPI;
+      add an unsubmitted lease that outlives caller/pool references at final exit.
+      State-reuse probe exposed D3D12 compute-list rejection of a previous pixel-
+      shader read state (0x80), in state-shutdown-Debug/D3D12. A completed pooled
+      buffer may still need a graphics-capable state transition before its first
+      compute use. Record one bounded graphics preparation submission, normalize
+      reused ranges to storage state, and connect it to graph queues with existing
+      submission dependencies; no CPU wait. Preserve the failed diagnostic.
+      Final verification: Debug/Release CMake engine, FrameGraphTriangle and
+      RenderPipeline builds pass; Premake generation includes the new header/cpp
+      through existing globs (build/resource-pool-premake.log). No build discovery
+      rule change is needed. ResourceLifetime.py --pool --epochs 20 passes
+      OpenGL, Vulkan shared, Vulkan dedicated and D3D12 separately in both
+      configurations; dedicated exclusive Vulkan also passes 640 generations/20
+      drains per build. Logs: build/resource-pool/final-{Debug,Release} and
+      exclusive-{Debug,Release}. Each workload requests 2560 resources: GL creates
+      355/reuses 2205; D3D12 373/2187; VK shared/dedicated 390/2170. Exclusive
+      Release is 392/2168. These are pool-factory object counts, not all native
+      allocations or measured speedups. All per-kind GPU paths reuse (array,
+      storage buffer/image, target); raw Texture2D has compile/lease coverage.
+      Cache endpoints stay below 96 objects and 1 MiB estimated payload; final
+      Clear verifies zero active/cached/retiring entries, expired weak leases,
+      zero native submission/retirement backlog and Vulkan's exact 12-allocation
+      baseline. Generation-varying GPU pixels, independent layer/mip rejection,
+      format/mip/dimension mismatches, oversized/count eviction, outstanding Clear
+      generations, imported/discard invalidation, native-owner retained views and
+      an unsubmitted shutdown lease all pass with normal exit. No native errors;
+      intentional cycle negatives and GL performance notices remain allowed.
+      Default 120-frame triangle, unpooled 96-generation lifetime and 120-frame
+      pipeline-asset four-backend matrices pass in Debug/Release (default-*,
+      unpooled-*, pipeline-*). Original project backend/VSync config is unchanged.
+      Limits: cached payload excludes driver/granularity overhead, active leases
+      and pending eviction. GL/D3D12 total native-allocation census, indefinite
+      memory stability, arbitrary out-of-graph mutation without invalidation,
+      external native users and memory aliasing are not verified/supported by
+      this milestone. Device/context must outlive pools/leases on the render
+      thread. New pooled targets reject LOAD, and pooled CPU Execute rejects
+      explicitly. Existing graph factory/execution signatures remain compatible;
+      the new device virtual and class layout require client rebuilds.
+      Handoff review: changed-document links, new-file whitespace and git diff
+      --check pass; unstaged review was requested. All owned builds/tests ended,
+      no test application remains, and the preexisting tmp/ directory is untouched.
       2026-11-07 update: bounded default-example visible/maximize/minimize/restore/
       close checks now pass on all four backend variants in Debug/Release; see
       [PresentationLifecycle](../Integration/PresentationLifecycle.md). Those
       checks did not complete fine-grained lifetime regression or authorize pooling.
-      Prerequisite: complete the manual visible-output/resize/minimize checks
+      Historical prerequisite: complete manual visible-output/resize/minimize checks
       recorded in [CrossComputerIntegration.md](../CrossComputerIntegration.md),
       then add regression coverage for fine-grained resource lifetimes (the bounded
-      2026-11-29 milestone above now passes). Do not
-      start pooling until attachment semantics and capability reporting make
-      alias ownership explicit.
+      2026-11-29 milestone above now passes). This was the whole-resource pooling
+      gate; passing it does not establish memory-alias ownership or capabilities.
+- [ ] Add memory aliasing as a separate milestone after whole-resource pooling.
+      Whole-resource reuse above is complete. Aliasing still requires explicit
+      overlapping-allocation ownership, capability reporting and dependency/
+      lifetime analysis; no alias allocation or alias barrier API is implemented
+      or authorized by the whole-resource pool task.
 - [x] Expose pass builders to renderer features so off-screen work is declared
       instead of hidden in `Layer::OnRender`.
       GPU builders own offscreen attachment recording and submission. The example

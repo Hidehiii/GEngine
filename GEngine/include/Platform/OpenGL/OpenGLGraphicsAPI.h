@@ -9,6 +9,7 @@ namespace GEngine
 	class GENGINE_API OpenGLGraphicsAPI : public GraphicsAPI
 	{
 	public:
+		std::function<bool()> CaptureSubmittedWork() override;
 		LifetimeDiagnostics PollLifetimeDiagnostics() override;
 		Ref<Texture2DCombineSampler> CreateTexture2DCombineSampler(const Ref<Texture2D>& texture, const Ref<Sampler>& sampler) override;
 		Ref<CubeMapCombineSampler> CreateCubeMapCombineSampler(const Ref<CubeMap>& cubemap, const Ref<Sampler>& sampler) override;

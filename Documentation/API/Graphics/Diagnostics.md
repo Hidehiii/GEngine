@@ -162,6 +162,14 @@ pass separately. Finite final-image consistency and selected FIFO logs do not
 establish physical display coherence; current user-visible feedback remains open.
 ## Lifetime polling (2026-11-29)
 
+`RenderDevice::CaptureSubmittedWork()` captures all previously submitted work and
+returns a render-thread query callable that polls without waiting. Vulkan/D3D12
+use immutable all-queue serial watermarks; OpenGL uses an owned GLsync, flushes
+once to issue it and polls with zero timeout. The query must be destroyed before
+the device/context. Pool reuse uses this completion contract, not graph last-use
+indices or recycled native fence handles. New virtual methods require rebuilding
+clients. Normal runtime shutdown releases idle recorded owners before the device.
+
 `RenderDevice::PollLifetimeDiagnostics()` returns a snapshot after polling
 completed work without GPU waits. `SubmissionSerialsAvailable` gates submitted/
 completed serials and pending counts; `AllocationStatsAvailable` gates native

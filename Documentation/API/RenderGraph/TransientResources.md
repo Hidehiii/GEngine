@@ -1,8 +1,8 @@
 ## Transient resources
 
 Frame-local working resources can be declared without creating a backend object
-in feature code. The graph creates them when it compiles, and their lifetime
-ends when `Reset()` is called:
+in feature code. The graph creates them when it compiles; `Reset()` releases its
+owners while command recordings and external references may keep them alive:
 
 ```cpp
 const auto lighting = graph.CreateTransientTexture2D(
@@ -36,14 +36,25 @@ on every compile separately from explicit dependencies. Contradictory explicit
 ordering is a dependency cycle. This is CPU scheduling, not GPU queue completion.
 
 `CreateTransientStorageBuffer` and `CreateTransientStorageImage` follow the
-same pattern. Transient resources are not pooled or aliased yet, so a feature
-must not retain them after the graph reset. Imported resources remain the right
-choice for application-owned or cross-frame assets.
+same pattern. Optional whole-resource reuse is available through a shared pool:
+
+```cpp
+auto pool = CreateRef<RenderGraphResourcePool>(device, 32, 64ull * 1024 * 1024);
+RenderGraph graph;
+graph.SetResourcePool(pool); // Before declarations; Reset keeps the selection.
+```
+
+Use `ExecuteGpu`; CPU callback execution rejects pooled graphs. Retained owners
+and attachment views block reuse. Imports invalidate a pooled resource's future
+reuse; call `InvalidateTransientReuse()` before direct out-of-graph mutation.
+The device/context must outlive the pool and its leases on the render thread.
+Imported resources remain the right choice for application-owned persistent
+assets. See [pool contracts and diagnostics](Resources.md#lifetime-regression-and-diagnostics-2026-11-29).
 
 After `Compile`, `GetResourceLifetime` reports each resource's first pass,
 last pass, and final declared state. The graph uses these values as its stable
-allocation-lifetime record. Versioned read/write handles are available; transient
-memory reuse is not enabled. Pooling and aliasing are tracked only in
+allocation-lifetime record, not a GPU completion token. Whole objects can be
+reused after all leases and submitted work complete; memory aliasing remains in
 [RenderingArchitecture.md](../../../TODO/RenderingArchitecture.md).
 
 Available states are:

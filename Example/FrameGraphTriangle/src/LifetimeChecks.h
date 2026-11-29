@@ -88,6 +88,8 @@ namespace GEngine
         LifetimeChecks()
         {
             auto& device = Graphics::GetRenderDevice();
+            if (std::getenv("GENGINE_EXAMPLE_POOL_CHECK"))
+                m_Pool=CreateRef<RenderGraphResourcePool>(device,96,1024*1024);
             m_ComputeShader = Shader::Create("Assets/Shaders/LifetimeCompute.gasset");
             m_DrawShader = Shader::Create("Assets/Shaders/LifetimeDraw.gasset");
             const float vertices[] = { -1,-1,0, 3,-1,0, -1,3,0 };
@@ -126,6 +128,7 @@ namespace GEngine
             if (m_Epoch==m_EpochLimit) return;
             auto& device=Graphics::GetRenderDevice();
             RenderGraph graph;
+            if (m_Pool) graph.SetResourcePool(m_Pool);
             const uint32_t size=m_Generation%2 ? 8 : 4;
             RenderGraph::AttachmentSpecification attachment{};
             attachment.ColorFormats={FRAME_BUFFER_TEXTURE_FORMAT_RGBA8};
@@ -166,6 +169,9 @@ namespace GEngine
             auto storage=graph.GetStorageBuffer(buffer);
             auto storageImage=graph.GetStorageImage(image);
             auto computeMaterial=device.CreateMaterial(m_ComputeShader,"LifetimeCompute");
+            const float red=float(m_Generation%6+1)/8.0f;
+            const int expectedRed=static_cast<int>(std::round(red*255.0f));
+            computeMaterial->SetConstant<Vector4>("GenerationColor",Vector4{red,.5f,.75f,1});
             computeMaterial->SetResource("ColorData",storage);
             computeMaterial->SetResource("ImageData",storageImage);
             state->Compute=device.CreateComputePipeline(computeMaterial);
@@ -176,6 +182,8 @@ namespace GEngine
             auto seed=std::dynamic_pointer_cast<Texture2DArray>(graph.GetResource(array));
             auto framebuffer=graph.GetFrameBuffer(target);
             auto view=graph.GetTexture2D(color);
+            if (m_Pool && device.GetQueueOwnershipKind(storage)==RenderDevice::QueueOwnershipKind::None)
+                graph.Read(readable,buffer,GraphicsResourceState::ShaderRead,GraphicsPipelineStage::FragmentShader);
             Track(storage); Track(storageImage); Track(seed); Track(framebuffer); Track(view);
             Track(computeMaterial); Track(drawMaterial); Track(state->Compute); Track(state->Draw); Track(output);
             const auto resourceBefore=graph.GetStorageBuffer(buffer);
@@ -186,11 +194,13 @@ namespace GEngine
             graph.ExecuteGpu(completion);
             if (!m_Generation) GE_INFO("Lifetime first generation: primary graph submitted.");
             graph.Reset();
-            m_Readbacks.push_back({output,size,false});
+            m_Readbacks.push_back({output,size,false,expectedRed});
             m_Readbacks.push_back({seed,4,true});
             // A borrowed view is deliberately carried into a later graph submission.
             m_HeldView=view;
             m_HeldFramebuffer=framebuffer;
+            if (!m_Pool || m_Generation%2)
+            {
             RenderGraph later;
             const auto borrowed=later.ImportTexture("RetainedAttachment",m_HeldView,GraphicsResourceState::CopySource);
             const auto lateDestination=later.ImportTexture("RetainedReadback",lateOutput,GraphicsResourceState::ShaderRead);
@@ -200,11 +210,13 @@ namespace GEngine
             later.Write(lateCopy,lateDestination,GraphicsResourceState::CopyDestination,GraphicsPipelineStage::Transfer);
             const auto lateReadable=later.BuildGraphicsCopyPass("RetainedReadable",[](const Ref<CommandBuffer>&){}).GetHandle();
             later.Read(lateReadable,lateDestination,GraphicsResourceState::ShaderRead,GraphicsPipelineStage::FragmentShader);
+            // Importing the view deliberately invalidates this target's reuse.
             later.ExecuteGpu(completion);
             if (!m_Generation) GE_INFO("Lifetime first generation: retained-view graph submitted.");
             later.Reset();
             Track(lateOutput);
-            m_Readbacks.push_back({lateOutput,size,false});
+            m_Readbacks.push_back({lateOutput,size,false,expectedRed});
+            }
             m_LastBuffer=storage;
             m_LastImage=storageImage;
             m_RecordedThisTick=true;
@@ -232,6 +244,36 @@ namespace GEngine
         {
             if (m_Epoch!=m_EpochLimit) throw std::runtime_error("Lifetime run ended before all epochs completed.");
             GE_INFO("Lifetime regression passed: {} generations, {} epochs, recording/discard, reset/recompile, compute/image, transfer copies and retained-view outputs verified.",m_Generation,m_Epoch);
+            if (m_Pool)
+            {
+                const auto stats=m_Pool->Poll();
+                if (stats.Reuses<m_Generation/2 || stats.Creations>=uint64_t(m_Generation)*4 ||
+                    !stats.ReusesByKind[1] || !stats.ReusesByKind[2] || !stats.ReusesByKind[3] || !stats.ReusesByKind[4])
+                    throw std::runtime_error("Pool workload did not demonstrate all expected reuse paths.");
+                GE_INFO("Pool regression passed: creations={}, reuses={}, evictions={}, arrays={}, buffers={}, images={}, targets={}.",
+                    stats.Creations,stats.Reuses,stats.Evictions,stats.ReusesByKind[1],stats.ReusesByKind[2],stats.ReusesByKind[3],stats.ReusesByKind[4]);
+                std::weak_ptr<RenderGraphResourcePool> weak;
+                {
+                    auto& device=Graphics::GetRenderDevice();
+                    auto pool=CreateRef<RenderGraphResourcePool>(device,2,4096);
+                    weak=pool;
+                    RenderGraph graph;
+                    graph.SetResourcePool(pool);
+                    auto handle=graph.CreateTransientStorageBuffer("ShutdownLease",{16});
+                    graph.Write(graph.AddPass("DeclaredWriter",[]{}),handle,GraphicsResourceState::ShaderWrite);
+                    if (!graph.Compile()) throw std::runtime_error("Pool shutdown probe compile failed.");
+                    auto resource=graph.GetStorageBuffer(handle);
+                    resource->InvalidateTransientReuse();
+                    auto command=Graphics::GetGraphicsCommandBuffer();
+                    command->Begin();
+                    Graphics::TransitionResource(command,resource,GraphicsResourceState::ShaderWrite,GraphicsResourceState::ShaderWrite);
+                    command->End();
+                    graph.Reset();
+                }
+                if (Graphics::GetRenderDevice().PollLifetimeDiagnostics().ImmediateExecution ? !weak.expired() : weak.expired())
+                    throw std::runtime_error("Pool shutdown probe has unexpected recording ownership.");
+                GE_INFO("Pool shutdown lease probe armed; deferred recording outlives caller and pool references.");
+            }
         }
 
     private:
@@ -251,7 +293,7 @@ namespace GEngine
             {
                 std::vector<uint8_t> bytes(sample.Size*sample.Size*4);
                 sample.Pixels->ReadLayerData(0,static_cast<uint32_t>(bytes.size()),bytes.data());
-                const std::array<int,4> expected=sample.Seed ? std::array<int,4>{17,83,149,255} : std::array<int,4>{64,128,191,255};
+                const std::array<int,4> expected=sample.Seed ? std::array<int,4>{17,83,149,255} : std::array<int,4>{sample.Red,128,191,255};
                 for (size_t i=0;i<bytes.size();++i)
                     if (std::abs(int(bytes[i])-expected[i%4])>1) throw std::runtime_error("Lifetime GPU reference output mismatch.");
             }
@@ -259,13 +301,28 @@ namespace GEngine
             RecycleCommands();
             if (m_HeldFramebuffer.expired()) throw std::runtime_error("Retained attachment view lost framebuffer ownership.");
             m_HeldView.reset();
+            if (m_Pool)
+            {
+                const auto poolStats=m_Pool->Poll();
+                if (poolStats.Cached>96 || poolStats.EstimatedBytes>1024*1024 || poolStats.Active)
+                    throw std::runtime_error("Pool did not remain within the configured cache/lease limits.");
+                GE_INFO("Pool epoch {}: creations={}, reuses={}, cached={}, retiring={}, bytes={}.",
+                    m_Epoch+1,poolStats.Creations,poolStats.Reuses,poolStats.Cached,poolStats.Retiring,poolStats.EstimatedBytes);
+                if (m_Epoch+1==m_EpochLimit) m_Pool->Clear();
+            }
             device.GetQueue(COMMAND_BUFFER_TYPE_GRAPHICS).WaitForIdle();
+            if (m_Pool && m_Epoch+1==m_EpochLimit)
+            {
+                const auto poolStats=m_Pool->Poll();
+                if (poolStats.Cached || poolStats.Retiring || poolStats.Active)
+                    throw std::runtime_error("Pool final eviction did not drain.");
+            }
             const auto stats=device.PollLifetimeDiagnostics();
             for (const auto& weak:m_Weak) if (!weak.expired()) throw std::runtime_error("Lifetime owner remained after diagnostic drain.");
             if (stats.PendingSubmissions || stats.PendingRetirements ||
                 (stats.SubmissionSerialsAvailable && stats.SubmittedSerial!=stats.CompletedSerial))
                 throw std::runtime_error("Lifetime native retirement did not drain.");
-            if (stats.AllocationStatsAvailable && stats.NativeAllocations!=m_Baseline.NativeAllocations)
+            if (stats.AllocationStatsAvailable && (!m_Pool || m_Epoch+1==m_EpochLimit) && stats.NativeAllocations!=m_Baseline.NativeAllocations)
             {
                 GE_ERROR("Lifetime allocation mismatch: baseline={} ({} bytes), drained={} ({} bytes).",
                     m_Baseline.NativeAllocations,m_Baseline.AllocationBytes,stats.NativeAllocations,stats.AllocationBytes);
@@ -278,8 +335,9 @@ namespace GEngine
             GE_INFO("Lifetime epoch {} drained: probes=0, pending=0, retired=0, allocationsAvailable={}, allocations={}, trackingFences={}.",
                 m_Epoch,stats.AllocationStatsAvailable,stats.NativeAllocations,stats.TrackingFenceObjects);
         }
-        struct Readback { Ref<Texture2DArray> Pixels; uint32_t Size; bool Seed; };
+        struct Readback { Ref<Texture2DArray> Pixels; uint32_t Size; bool Seed; int Red=0; };
         Ref<Shader> m_ComputeShader,m_DrawShader;
+        Ref<RenderGraphResourcePool> m_Pool;
         Ref<VertexBuffer> m_Vertices;
         Ref<GraphicsPipeline> m_Present;
         Ref<Texture2D> m_Source,m_HeldView;

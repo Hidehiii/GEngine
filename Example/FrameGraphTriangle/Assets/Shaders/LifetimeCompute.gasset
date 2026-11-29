@@ -12,10 +12,11 @@ payload: |
             {
                 RWByteAddressBuffer ColorData : register(u0);
                 RWTexture2D<float4> ImageData : register(u1);
+                cbuffer LifetimeParameters : register(b2) { float4 GenerationColor; };
                 [numthreads(4,4,1)]
                 void writeLifetime(uint3 id : SV_DispatchThreadID)
                 {
-                    float4 color = float4(0.25f,0.5f,0.75f,1.0f);
+                    float4 color = GenerationColor;
                     ImageData[id.xy] = color;
                     if (id.x == 0 && id.y == 0) ColorData.Store4(0,asuint(color));
                 }

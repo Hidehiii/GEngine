@@ -2,6 +2,23 @@
 
 ## Resource lifetime regression
 
+Pool mode (implemented and verified): add GENGINE_EXAMPLE_POOL_CHECK=1
+to the lifetime flags below, or pass --pool to Tests/ResourceLifetime.py. The
+contract probes check held owners, weak lease expiry, dimensions, cache limits,
+Clear and imported-resource invalidation. GPU workload pools arrays, storage
+buffers/images and targets; odd generations import retained views (eviction),
+even ones permit target reuse. Each batch verifies pixels; final Clear must
+restore the native allocation baseline. Expect Pool contracts/epoch/regression
+markers. Raw Texture2D reuse has compile/lease coverage, not a new GPU copy API.
+Debug/Release four-backend --pool --epochs 20 and dedicated Vulkan --exclusive
+checks pass: 640 generations/20 drains each, with 355..392 creations for 2560
+pooled requests. Logs: build/resource-pool/{final,exclusive}-{Debug,Release}.
+Checks include native-owner attachment views, mip/format mismatches, first-use
+LOAD rejection, dropped recording and shutdown. Intermediate drains keep the
+cache; the last Clear restores the Vulkan allocation baseline. The internal GPU
+reference color changes by generation to catch stale data; visible color stays
+fixed. Cache bytes are conservative payload estimates, not total VRAM usage.
+
 Set `GENGINE_EXAMPLE_LIFETIME_CHECK=1` and `GENGINE_EXAMPLE_FRAME_LIMIT=120`;
 omit other example diagnostic flags. Default three epochs exercise 96 resource
 generations. `GENGINE_LIFETIME_EPOCHS=3..200` extends the workload; choose a frame
@@ -10,7 +27,8 @@ Each generation runs compute buffer/image writes, graphics consumption, transfer
 copies, repeated compilation, immediate graph reset and later use of retained
 attachment views. Sizes alternate 4/8 pixels. At each 32-generation endpoint the
 diagnostic waits/drains, checks all reference pixels and expired weak owners,
-and checks zero submission/retirement backlog plus Vulkan allocation baseline.
+and checks zero submission/retirement backlog plus Vulkan allocation baseline
+(pool mode compares the allocation baseline after final Clear).
 Expect recording/discard, epoch-drained and `Lifetime regression passed` markers,
 normal shutdown and `Logs/Lifetime.csv`. These endpoint waits are diagnostic,
 not a rendering performance/lifetime workaround. GL native allocator/serial and

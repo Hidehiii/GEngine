@@ -99,6 +99,49 @@ the example checks actual-frame retention and replacement as well as repeated
 execution. Final evidence and untested variants are recorded in Phase 4.
 ## Lifetime regression and diagnostics (2026-11-29)
 
+Implemented pool milestone: shared opt-in pool attached to an empty
+graph, bounded by resource count and estimated payload bytes. Exact compatible
+descriptions may reuse only after all leases and submitted work complete.
+Transient read-before-write validation remains; imported resources are never
+pooled, and importing a pooled view invalidates its reuse. Direct external
+mutation must explicitly invalidate reuse. Existing graphs remain unpooled by
+default. Memory aliasing remains outside this milestone.
+Create a shared RenderGraphResourcePool(device,
+maxResources, maxEstimatedBytes), then SetResourcePool(pool) on each empty graph.
+Reset preserves the pool selection. ExecuteGpu is required; CPU Execute rejects
+pooled graphs. Poll reports Creations/Reuses/Evictions, Cached/Retiring/Active,
+estimated payload bytes and per-kind reuse counts (texture, array, buffer, image,
+target). Clear evicts cache and invalidates earlier outstanding leases; pending
+evictions are retained until completion. Device/context must outlive pool/leases;
+destroy on the render thread, with a possible exceptional shutdown idle wait.
+GraphicsResource::InvalidateTransientReuse must precede out-of-graph mutation;
+ImportExternalResource invokes it automatically. Callback operations must match
+declared usages. Reused storage preserves physical range states; transient read
+validation covers each mip/layer. New pooled targets cannot LOAD old contents.
+Writing one mip/layer does not initialize its trailing neighbors. Range
+subtraction now preserves their actual coordinates; separate negative probes
+exercise unwritten mip and layer rejection.
+Whole-range subtraction uses the 32-bit public sentinel rather than an unbounded
+64-bit end. Normal runtime shutdown resets already-idle command slots before
+deleting the device object, releasing recorded leases in time. The GPU fixture
+changes its expected color by generation, including buffer state changes between
+read-only and writable states on supported paths; final Clear and a dropped
+shutdown recording exercise separate lifetime endpoints.
+When reused storage first enters compute from a read-only/copy state, ExecuteGpu
+may consume one extra graphics command slot to establish writable storage state,
+then order consumers through queue dependencies. Capacity preflight includes
+this slot. This is a GPU transition, not an idle wait.
+Debug/Release four-backend 640-generation pool tests and dedicated exclusive
+Vulkan tests pass, including retained native-owner views, format/mip mismatch,
+capacity/Clear, generation-specific pixels and unsubmitted shutdown recording.
+Each run makes 2560 requests with 355..392 pool-factory creations; this measures
+reuse, not frame-time improvement or total GPU allocation. Limits cover cached
+entries/estimated payload; active leases and completion-pending eviction remain
+separately observable. Raw Texture2D reuse has lease/compile coverage; actual GPU
+pixels exercise target-owned Texture2D, arrays and storage. Normal unpooled and
+pipeline examples pass in both builds. Evidence: build/resource-pool/final-* and
+exclusive-*; detailed limits live in ResourceOwnership.
+
 The implemented opt-in `GENGINE_EXAMPLE_LIFETIME_CHECK` example checks existing
 transient/imported resource and retained attachment APIs across Reset/recompile,
 replacement and GPU completion. `GetResourceLifetime` metadata is not a native
@@ -112,7 +155,8 @@ allocation census, OpenGL has neither serial nor allocation census. Tracking
 fence counts cover context submission tracking only, not all native handles.
 The example's LIFETIME_CHECK mode performs graph reset/recompile, buffer/image
 compute/draw, texture-array copies, retained-view use and endpoint drain checks.
-No pooling/aliasing API or general external-native lifetime support is added.
+The base lifetime diagnostic does not add memory aliasing or general external-
+native ownership support; optional whole-object pooling is described above.
 Logical Undefined does not force a COMMON native state for new D3D12 storage
 resources: factories establish UAV state and first-use barriers honor that state.
 Already-GENERAL Vulkan storage-image binding omits a redundant in-render-pass
@@ -128,5 +172,6 @@ See [ResourceOwnership](../../../TODO/Rendering/ResourceOwnership.md) for eviden
 and limits: raw transient Texture2D has recording/discard coverage; actual GPU
 Texture2D contents are exercised through target attachments and retained views.
 General external-native ownership and a census of all native objects remain
-outside this bounded regression. No existing graph API signature changes;
-the new RenderDevice virtual diagnostic requires rebuilding clients.
+outside this bounded regression. Existing graph declaration/execution signatures
+remain valid; SetResourcePool and RenderDevice completion capture are new APIs.
+Rebuild clients after the class-layout/virtual-interface additions.
