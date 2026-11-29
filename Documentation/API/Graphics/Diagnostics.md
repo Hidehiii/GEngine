@@ -137,3 +137,41 @@ matching size/format and the destination layer. D3D12 and Vulkan accept
 graphics or transfer command buffers; OpenGL uses its graphics-context
 fallback. `Texture2DArray::ReadLayerData`
 is an exact-size RGBA8 synchronous diagnostic readback, not streaming I/O.
+## Triangle color coherence diagnostic (2026-11-07)
+
+Set GENGINE_EXAMPLE_COLOR_COHERENCE_CHECK=1 in FrameGraphTriangle or default
+RenderPipeline and run 120 frames. The opt-in archive retains up to 64 distinct
+GPU color layers per graph generation and verifies triangle color consistency
+at the end, without per-frame CPU readback. The normal examples allocate no
+archive. This checks offscreen rendered colors, not physical display scanout.
+Vulkan now tracks storage-buffer binding submissions across graph executions
+and presentation to prevent a later compute write overtaking an earlier draw;
+no public API changes. Verification is tracked in the lifecycle TODO.
+## Vulkan final-triangle diagnostic (2026-11-29)
+
+`GENGINE_VULKAN_TRIANGLE_PRESENT_CHECK=1` is scoped to a flat-colored triangle
+on a black background. It archives actual swapchain RGB before presentation,
+logs selected native present mode, and writes `Logs/TrianglePresent/pixels.csv`
+plus representative/failing PPM files. Thirty-two samples at a 31-frame stride
+are checked only after submission completion. A coherent GPU image does not
+prove physical display coherence. Unsupported capture configurations fail;
+OpenGL/D3D12 do not implement this diagnostic. See the
+[presentation guide](../RenderGraph/Presentation.md) for limits and launch flags.
+Debug/Release shared/dedicated normal, injected-split and early-exit controls
+pass separately. Finite final-image consistency and selected FIFO logs do not
+establish physical display coherence; current user-visible feedback remains open.
+## Lifetime polling (2026-11-29)
+
+`RenderDevice::PollLifetimeDiagnostics()` returns a snapshot after polling
+completed work without GPU waits. `SubmissionSerialsAvailable` gates submitted/
+completed serials and pending counts; `AllocationStatsAvailable` gates native
+allocation count/bytes. Vulkan uses VMA totals; GL/D3D12 allocation counts are
+unavailable, not a zero-allocation claim. `TrackingFenceObjects` covers only
+context submission tracking. OpenGL `ImmediateExecution` describes command
+recording/execution semantics, not physical GPU idleness. The example combines
+these fields with weak-owner probes and numeric GPU outputs.
+Polls run on the render thread and may reclaim completed retirement entries.
+This adds a virtual device method, so clients must be rebuilt. Four-backend
+Debug/Release 640-generation tests pass; the scope excludes all-native-object
+censuses and long-duration process/driver memory attribution. The runner saves
+failure exit/memory evidence as well as successful-run statistics.

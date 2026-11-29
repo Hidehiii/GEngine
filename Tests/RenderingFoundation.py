@@ -11,9 +11,13 @@ import time
 from D3D12QueueRegression import sample
 
 
-def run_case(executable, assets, directory, frames, api, dedicated, layer, replacement, msaa=False):
+def run_case(executable, assets, directory, frames, api, dedicated, layer, replacement, msaa=False,
+             coherence=False, split_control=False, constant_pair=False):
     directory.mkdir(parents=True, exist_ok=True)
     shutil.copytree(assets / "Assets", directory / "Assets", dirs_exist_ok=True)
+    if split_control:
+        shutil.copyfile(Path(__file__).resolve().parent / "Fixtures/ColorCoherenceSplit.gasset",
+                        directory / "Assets/Shaders/FrameGraphTriangle.gasset")
     config = (assets / "Config.ini").read_text(encoding="utf-8-sig")
     config, count = re.subn(r"GraphicsAPI: [123]", f"GraphicsAPI: {api}", config)
     if count != 1:
@@ -24,7 +28,11 @@ def run_case(executable, assets, directory, frames, api, dedicated, layer, repla
                  "GENGINE_EXAMPLE_NO_REPLACEMENT", "GENGINE_EXAMPLE_SYNTHETIC_RESIZE",
                  "GENGINE_EXAMPLE_DISCARD_RECORDING", "GENGINE_EXAMPLE_IMGUI",
                  "GENGINE_EXAMPLE_RESOURCE_CHECK", "GENGINE_VULKAN_EXCLUSIVE_TRANSFER_IMAGES",
-                 "GENGINE_VULKAN_EXCLUSIVE_COMPUTE_BUFFERS", "GENGINE_EXAMPLE_MSAA_CHECK"):
+                 "GENGINE_VULKAN_EXCLUSIVE_COMPUTE_BUFFERS", "GENGINE_EXAMPLE_MSAA_CHECK",
+                 "GENGINE_EXAMPLE_COLOR_COHERENCE_CHECK", "GENGINE_EXAMPLE_CONSTANT_COLOR_PAIR",
+                 "GENGINE_EXAMPLE_MOTION_ONLY", "GENGINE_EXAMPLE_NO_MOVEMENT",
+                 "GENGINE_EXAMPLE_SLOW_COLOR", "GENGINE_EXAMPLE_COLOR_INTERVAL_MS",
+                 "GENGINE_VULKAN_TRIANGLE_PRESENT_CHECK"):
         environment.pop(name, None)
     environment.update(GENGINE_EXAMPLE_FRAME_LIMIT=str(frames),
                        GENGINE_VULKAN_DEDICATED_QUEUES=str(int(dedicated)),
@@ -34,8 +42,13 @@ def run_case(executable, assets, directory, frames, api, dedicated, layer, repla
                        GENGINE_D3D12_LIVE_OBJECTS="1")
     if not replacement:
         environment["GENGINE_EXAMPLE_NO_REPLACEMENT"] = "1"
+    if constant_pair:
+        environment["GENGINE_EXAMPLE_NO_REPLACEMENT"] = "1"
+        environment["GENGINE_EXAMPLE_CONSTANT_COLOR_PAIR"] = "1"
     if msaa:
         environment["GENGINE_EXAMPLE_MSAA_CHECK"] = "1"
+    if coherence or split_control:
+        environment["GENGINE_EXAMPLE_COLOR_COHERENCE_CHECK"] = "1"
     samples = []
     timed_out = False
     started = time.monotonic()
@@ -45,6 +58,8 @@ def run_case(executable, assets, directory, frames, api, dedicated, layer, repla
                                    stdout=output, stderr=subprocess.STDOUT)
         try:
             while process.poll() is None:
+                if split_control and "Triangle color coherence failed: Triangle color split" in log_path.read_text(encoding="utf-8", errors="replace"):
+                    break
                 elapsed = time.monotonic() - started
                 if elapsed > 120:
                     timed_out = True
@@ -62,10 +77,17 @@ def run_case(executable, assets, directory, frames, api, dedicated, layer, repla
         writer.writerow(("seconds", "handles", "private_bytes"))
         writer.writerows(samples)
     log = log_path.read_text(encoding="utf-8", errors="replace")
+    if split_control and not timed_out:
+        if "Triangle color coherence failed: Triangle color split" not in log:
+            raise RuntimeError(f"Injected color split was not detected: {log_path}")
+        print(f"PASS {directory.name}: injected split detected; negative-control process reaped", flush=True)
+        return
     if timed_out:
         raise RuntimeError(f"Timed out agent-started run; samples and log retained: {directory}")
     if process.returncode or "Foundation attachment preflight passed:" not in log:
         raise RuntimeError(f"Foundation startup failed (exit {process.returncode:#x}): {log_path}")
+    if coherence and "Triangle color coherence passed: 64 archived frames" not in log:
+        raise RuntimeError(f"Archived triangle pixels were not verified: {log_path}")
     completed = f"FrameGraphTriangle completed {frames} frames; requesting normal shutdown."
     if msaa and log.count("MSAA matrix passed:") != 3:
         raise RuntimeError(f"MSAA pixel/readback checks incomplete: {log_path}")
@@ -74,6 +96,8 @@ def run_case(executable, assets, directory, frames, api, dedicated, layer, repla
         raise RuntimeError(f"MSAA depth/cross-frame LOAD checks incomplete: {log_path}")
     if log.count("readback passed after 119 frames.") != 3 or completed not in log:
         raise RuntimeError(f"GPU readback/shutdown incomplete: {log_path}")
+    if constant_pair and "Constant color-pair presentation verified: high=60, low=60, stable resources; original color updates=120." not in log:
+        raise RuntimeError(f"Constant presentation variants/cadence incomplete: {log_path}")
     if "D3D12 Error:" in log or "Validation layer:" in log or "GL_INVALID_" in log or (msaa and "D3D12 Warning:" in log):
         raise RuntimeError(f"Native validation diagnostic: {log_path}")
     logger_active = "Starting D3D12 debug info queue logger thread." in log
@@ -96,8 +120,15 @@ def main():
     parser.add_argument("--mode", choices=("matrix", "lifetime"), default="matrix")
     parser.add_argument("--frames", type=int)
     parser.add_argument("--msaa", action="store_true", help="Exercise format queries and MSAA MRT pixel readbacks")
+    parser.add_argument("--color-coherence", action="store_true", help="Check archived rendered triangle colors")
+    parser.add_argument("--color-split-control", action="store_true", help="Inject a split shader in the isolated fixture and require detection")
+    parser.add_argument("--constant-color-pair", action="store_true", help="Exercise immutable literal-color presentation while compute work continues")
     parser.add_argument("--backend", choices=("OpenGL", "Vulkan", "D3D12", "VulkanDedicated"))
     args = parser.parse_args()
+    if args.constant_color_pair and (args.mode != "matrix" or args.msaa or args.color_split_control):
+        raise RuntimeError("Run constant-color-pair as a separate matrix control")
+    if args.msaa and (args.color_coherence or args.color_split_control):
+        raise RuntimeError("Run color-coherence and MSAA diagnostics separately")
     executable = args.executable.resolve()
     if not executable.is_file():
         raise RuntimeError(f"Missing executable: {executable}")
@@ -115,7 +146,7 @@ def main():
         if args.backend and args.mode == "matrix" and name != args.backend:
             continue
         run_case(executable, assets, args.logs.resolve() / name,
-                 frames, api, dedicated, layer, replacement, args.msaa)
+                 frames, api, dedicated, layer, replacement, args.msaa, args.color_coherence, args.color_split_control, args.constant_color_pair)
 
 
 if __name__ == "__main__":

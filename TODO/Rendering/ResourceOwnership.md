@@ -164,10 +164,103 @@ aliasing or general external-queue ownership.
       allocation owner of the ~4 MB/20 s rise, then rerun the same sample
       after any fix. Do not attribute it to the ownership path from these
       measurements alone.
+- [x] Next-item analysis after rendering closeout (2026-11-29).
+      Scope: select a bounded rendering milestone from current TODOs without
+      implementing it. Reviewed current lifetime API/Reset behavior, existing
+      transient example checks and pooling prerequisites. Recommendation: finish
+      fine-grained GPU lifetime regressions before allocation reuse. Existing
+      FirstUse/LastUse/FinalState metadata is not a GPU completion token.
+- [x] Bounded milestone: fine-grained resource lifetime/retirement regression.
+      Exercise transient textures, storage buffers/images and retained attachment
+      views across graph Reset/recompile, resource replacement and dropped
+      recordings. Cover graphics/compute/transfer submissions where supported;
+      verify owners survive pending GPU work and retire after the relevant
+      submission generations complete. Check live/retired allocation and native
+      handle counts for bounded repeated-frame reuse, alongside numerical GPU
+      outputs. Build Debug/Release and run OpenGL, Vulkan shared/dedicated and
+      D3D12 separately with available validation and normal shutdown. Unsupported
+      queue/resource combinations must reject explicitly. Scope excludes pooling,
+      aliasing and general external native users; any discovered defect must be
+      separately reproduced before repair. User approved implementation on
+      2026-11-29. Keep memory-growth attribution distinct from lifetime proof.
+      Initial inspection: D3D12 transition recording retains the resource, while
+      Vulkan transition paths do not visibly retain barrier-only owners. First
+      add a backend-neutral record/drop/reset weak-owner regression and run it
+      before repairing the suspected path; never submit a failed dangling recording.
+      Add nonblocking device lifetime snapshots with explicit unsupported
+      allocation-stat fields (GL/D3D12), Vulkan VMA allocation counts, queue
+      serial/backlog/tracking-object counts, and example weak-owner censuses.
+      Then exercise real GPU compute/image/draw/copy batches with immediate graph
+      reset and retained attachment views, numeric output verification, reset-
+      without-submit cases, repeated replacement/recompile and final diagnostic
+      drain. Device idle is restricted to documented diagnostic batch endpoints,
+      not a per-frame lifetime fix. Keep the visible triangle fixed-color during
+      this workload and use isolated configuration. Any untested capability/
+      resource combination must remain explicit rather than implied supported.
+      Reproduction 1: direct Vulkan state-only TransitionResource(ShaderWrite,
+      CopySource) exits 0xC00000FD (stack overflow), before any graph submission.
+      Its braced enum arguments resolve back to the same overload. Existing
+      graph usage-overload calls bypass this path. Preserve before-fix-verified
+      logs; repair with explicit GraphicsResourceUsage forwarding, and include
+      a direct-call regression. The initial shorter probe timed out while the
+      same recursion stalled; it is not independent retention evidence.
+      Reproduction 2: the explicit usage overload independently fails the
+      weak-owner probe before submission (before-owner-fix). Barrier-only
+      storage-buffer recording loses its owner; the failed recording is reset
+      without ending/submitting. Repair both Vulkan transition overload paths
+      by retaining referenced resources, preserving existing native barriers.
+      New real-image workload: OpenGL Debug passes 96 generations/3 drains.
+      Vulkan Debug fails VUID-vkCmdPipelineBarrier-None-07889 when binding an
+      already-GENERAL storage image during a graphics render pass. Bind emits
+      a redundant GENERAL-to-GENERAL barrier; graph-declared dependencies already
+      execute outside the pass. Preserve initial-Debug/Vulkan evidence and skip
+      only this redundant bind transition, keeping graph memory dependencies.
+      D3D12 Debug independently rejects transient storage first use: logical
+      Undefined was translated to COMMON although storage buffer/image factories
+      establish UAV state. Preserve initial-Debug-d3d evidence. Map that logical
+      initial state to the actual factory UAV state for storage resources, retaining
+      required UAV memory dependencies and existing state transitions otherwise.
+      Baseline correction: Vulkan's first drain reports 12 allocations versus
+      the initial 14 (2048 fewer bytes), with all weak owners expired. Startup
+      checks leave recorded owners in command slots; recycle the already-idle
+      pool before taking the baseline, just as at each epoch endpoint. Keep
+      strict equality after this symmetric setup; do not allow growth margins.
+      Final evidence (2026-11-29): CMake Debug/Release engine, FrameGraphTriangle
+      and RenderPipeline builds pass. ResourceLifetime.py passes all four backend
+      variants separately in both builds: 640 generations/20 complete drains per
+      run; dedicated Vulkan exclusive ownership also passes 640/20 in both.
+      Logs: build/lifetime-regression/stress-{Debug,Release} and
+      exclusive-{Debug,Release}. All endpoint weak probes expire; pending and
+      retirement counts are zero; supported submission serials agree. Vulkan
+      VMA baseline stays exactly 12 allocations. Maximum observed pending/
+      retirements/tracking fences: Debug VK 6/8/6, dedicated 7/10/7, D3D12 8/1/3;
+      Release VK 10/12/10, dedicated 7/10/7, D3D12 8/1/3; exclusive 4/4/4 Debug
+      and 10/17/10 Release. GL reports unavailable native serial/allocation stats.
+      Native diagnostics are clean except the intentional graph-cycle negative
+      and known GL performance warning. Numerical seed/draw/late-view pixels,
+      discard-without-submission serials and normal shutdown pass. Original
+      triangle and asset-pipeline four-backend 120-frame matrices pass in both
+      builds (default-*/pipeline-*). Project backend config remains unchanged.
+      Limits: raw transient Texture2D is tested through discard/retention, actual
+      GPU Texture2D pixels through framebuffer-owned attachments. GL/D3D12 native
+      allocation census, all-native-object census, arbitrary external-native
+      users and long-duration process/driver-memory attribution are unverified.
+      Process handle/private-byte samples are preserved, not proof of GPU native
+      allocation totals. Pooling and aliasing are not implemented or authorized.
+      Final runner audit: allow only the named Producer/DisjointRangeWriter
+      negative cycle diagnostics, preserve memory/exit evidence on failure, and
+      pass the four-backend 96-generation matrix again (runner-final-verified).
+      Failure-evidence cleanup was observed in runner-final/OpenGL. Final diff
+      whitespace review passes; no agent-started build or test remains active.
 - [ ] Add resource pooling and aliasing only after lifetime tracking is tested.
+      2026-11-07 update: bounded default-example visible/maximize/minimize/restore/
+      close checks now pass on all four backend variants in Debug/Release; see
+      [PresentationLifecycle](../Integration/PresentationLifecycle.md). Those
+      checks did not complete fine-grained lifetime regression or authorize pooling.
       Prerequisite: complete the manual visible-output/resize/minimize checks
       recorded in [CrossComputerIntegration.md](../CrossComputerIntegration.md),
-      then add regression coverage for fine-grained resource lifetimes. Do not
+      then add regression coverage for fine-grained resource lifetimes (the bounded
+      2026-11-29 milestone above now passes). Do not
       start pooling until attachment semantics and capability reporting make
       alias ownership explicit.
 - [x] Expose pass builders to renderer features so off-screen work is declared
@@ -178,3 +271,16 @@ aliasing or general external-queue ownership.
 
 Acceptance: a graphics -> compute -> graphics chain can run without any
 backend-specific barrier code in a layer or renderer feature.
+
+- [x] Vulkan cross-submission storage-buffer color-coherence repair (2026-11-07).
+      A real Release dedicated-queue frame contains both red=242 and red=38.
+      Submission-generation signals/waits now cover material storage-buffer
+      bindings and presentation without CPU waits; verification and bounded
+      retirement/memory acceptance are owned by
+      [PresentationLifecycle](../Integration/PresentationLifecycle.md).
+      Debug/Release builds, 16 archive/readback cells, 20 Release dedicated
+      repetitions, four injected-split negatives and dedicated 6000-frame
+      Debug/Release runs pass. No new CPU waits; bounded memory and native
+      validation evidence are recorded in the owning entry. User-visible
+      confirmation, storage images, native external users and CPU mutations
+      remain separate.

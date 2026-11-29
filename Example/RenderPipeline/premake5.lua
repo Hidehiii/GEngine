@@ -10,6 +10,7 @@ project "RenderPipeline"
 	files
 	{
 		"src/**.h",
+		"../Common/**.h",
 		"src/**.cpp"
 	}
 

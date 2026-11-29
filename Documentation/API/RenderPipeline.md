@@ -1,5 +1,14 @@
 # Render pipeline API
 
+The default/P1 example presentation quads use the existing
+GraphicsCapabilities::AttachmentUvStartsAtTop to sample framebuffer attachments
+upright on all backends (2026-11-07). No public signature or capability changes.
+Final-window orientation is checked separately from storage-buffer readbacks;
+all four backend variants pass default-mode Debug/Release visible output,
+OS maximize resize, minimize/restore and close. Eight P1 switch/pixel regressions
+also pass. See the [lifecycle TODO](../../TODO/Integration/PresentationLifecycle.md)
+for bounded memory, native diagnostics and remaining coverage.
+
 P3 is implemented and programmatically verified (2026-11-01). PostProcessStackPass
 consumes a named linear RGBA16F composed target and writes a distinct RGBA8
 output through ordered exposure/Reinhard stages. Payload v3 carries effect IDs,

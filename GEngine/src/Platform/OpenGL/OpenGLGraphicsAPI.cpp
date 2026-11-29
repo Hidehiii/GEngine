@@ -158,6 +158,13 @@ namespace GEngine
 	{
 		glFinish();
 	}
+	RenderDevice::LifetimeDiagnostics OpenGLGraphicsAPI::PollLifetimeDiagnostics()
+	{
+		LifetimeDiagnostics result;
+		result.ImmediateExecution = true;
+		// Driver-managed pending deletion/allocation counts are not observable here.
+		return result;
+	}
 
 
 	Ref<CommandBuffer> OpenGLGraphicsAPI::GetGraphicsCommandBuffer()

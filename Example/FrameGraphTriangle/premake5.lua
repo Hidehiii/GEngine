@@ -10,6 +10,7 @@ project "FrameGraphTriangle"
 	files
 	{
 		"src/**.h",
+		"../Common/**.h",
 		"src/**.cpp"
 	}
 

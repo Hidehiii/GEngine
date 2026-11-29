@@ -2,9 +2,18 @@
 #include "GEngine/Compute/StorageBuffer.h"
 #include <vma/vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
+#include <array>
 
 namespace GEngine
 {
+	struct VulkanStorageSubmission
+	{
+		~VulkanStorageSubmission();
+		VkQueue Queue = VK_NULL_HANDLE;
+		std::array<VkSemaphore, 3> Signals{ VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
+		std::array<bool, 3> Consumed{ false, false, false };
+	};
+
 	class GENGINE_API VulkanStorageBuffer : public StorageBuffer
 	{
 	public:
@@ -19,6 +28,7 @@ namespace GEngine
 		bool UsesExclusiveSharing() const { return m_ExclusiveSharing; }
 		uint8_t GetQueueOwnership() const { return m_QueueOwnership; }
 		void SetQueueOwnership(uint8_t ownership) { m_QueueOwnership = ownership; }
+		Ref<VulkanStorageSubmission>& GetSubmittedUsage() { return m_SubmittedUsage; }
 
 		bool operator==(const VulkanStorageBuffer& other) const
 		{
@@ -32,6 +42,7 @@ namespace GEngine
 		VkDescriptorBufferInfo		m_BufferInfo{};
 		bool m_ExclusiveSharing = false;
 		uint8_t m_QueueOwnership = 0;
+		Ref<VulkanStorageSubmission> m_SubmittedUsage;
 	};
 }
 

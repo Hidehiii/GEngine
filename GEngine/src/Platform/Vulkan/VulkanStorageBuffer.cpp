@@ -5,6 +5,19 @@
 
 namespace GEngine
 {
+	VulkanStorageSubmission::~VulkanStorageSubmission()
+	{
+		auto* context = VulkanContext::Get();
+		if (!context || context->GetDevice() == VK_NULL_HANDLE) return;
+		const auto signals = Signals;
+		if (std::all_of(signals.begin(), signals.end(), [](VkSemaphore semaphore) { return semaphore == VK_NULL_HANDLE; })) return;
+		context->RetireResource([signals](VkDevice device)
+		{
+			for (const auto semaphore : signals)
+				if (semaphore != VK_NULL_HANDLE) vkDestroySemaphore(device, semaphore, nullptr);
+		});
+	}
+
 	void VulkanStorageBuffer::ReadData(uint32_t size, void* destination, uint32_t offset)
 	{
 		if (m_ExclusiveSharing && m_QueueOwnership != 0)

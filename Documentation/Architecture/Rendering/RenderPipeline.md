@@ -1,5 +1,14 @@
 # Render pipeline framework
 
+Interactive closeout (2026-11-07) found that the example's default and P1
+presentation quads ignored attachment UV origin. Both now derive their UVs
+from AttachmentUvStartsAtTop, matching the existing post-process path. This
+changes only example sampling; graph ownership and backend behavior are unchanged.
+Default-mode Debug/Release visible output and OS maximize/minimize/restore/close
+checks pass on OpenGL, Vulkan shared/dedicated and D3D12. Eight P1 numeric/switch/
+rollback regressions pass; detailed limits and memory remain in the
+[lifecycle TODO](../../../TODO/Integration/PresentationLifecycle.md).
+
 P3 is implemented and programmatically verified (2026-11-01). The flow is composed HDR camera
 output -> separate graph-owned RGBA16F intermediates -> RGBA8 final output ->
 presentation. Fixed stage topology allows live settings without new GPU targets;

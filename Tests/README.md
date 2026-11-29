@@ -1,5 +1,25 @@
 # Focused regression checks
 
+## Triangle color coherence
+
+After building the current native FrameGraphTriangle in Debug/Release, run:
+
+```bat
+python -B Tests/RenderingFoundation.py dist/pipeline-lifecycle/windows-x86_64/Release/FrameGraphTriangle/FrameGraphTriangle.exe --color-coherence --logs build/color-coherence/Release
+python -B Tests/RenderingFoundation.py dist/pipeline-lifecycle/windows-x86_64/Debug/FrameGraphTriangle/FrameGraphTriangle.exe --color-split-control --logs build/color-coherence/negative
+```
+
+The runner uses isolated config/assets and preserves local backend settings.
+The normal matrix requires 64 archived rendered frames, three existing GPU
+readbacks and normal exit separately on four backend variants. The negative
+control replaces only the isolated triangle shader with Fixtures/ColorCoherenceSplit.gasset,
+requires the exact split diagnostic and reaps its own failing process. It never
+changes the shipped shader. Archive checks concern GPU-rendered triangle colors,
+not physical scanout. GENGINE_EXAMPLE_COLOR_COHERENCE_CHECK=1 also works in
+default RenderPipeline with GENGINE_RENDER_PIPELINE_FRAME_LIMIT=120; its three
+target generations contribute 120 archived frames. Archive readback is deferred
+until verification; there is no per-frame CPU readback.
+
 ## Shader container parser
 
 Run `powershell -NoProfile -File Tests/RunShaderContainerChecks.ps1` to build/run
@@ -271,3 +291,46 @@ Final depth/LOAD acceptance logs: build/msaa-depth/verified-{Debug,Release} and
 stress-Debug, each containing all four variants. Debug/Release totaled 1536
 color cases, 1184 numeric depth probes and 432 min/max edge checks; stress added
 6000 frames per variant with the same early matrices and normal shutdown.
+## Vulkan final-swapchain triangle capture
+
+Add `--constant-pair` for the immutable literal-color presentation control.
+This requires both variants to draw 60 times by frame 120 and validates every
+final sample's RGB against the original low/high colors and per-frame parity,
+including sRGB encoding. It does not combine with split/early cases. Original
+compute/array readbacks remain required; sample coherence alone is insufficient
+to pass the color-pair test.
+For the four-backend smoke matrix use `Tests/RenderingFoundation.py` with
+`--constant-color-pair --logs build/constant-pair/<configuration>`; this checks
+the original three readbacks, both variant draw counts and normal exit. Final
+image RGB/parity is numerically checked by the Vulkan-specific runner above;
+those original readbacks alone do not verify GL/D3D12 final-window colors.
+
+Run `python -B Tests/VulkanTrianglePresent.py <native-FrameGraphTriangle.exe>
+--logs build/final-present/<configuration>` on a normal desktop, separately in
+Debug/Release. It runs Vulkan shared/dedicated FIFO controls with stationary
+per-frame colors, verifies 32 final-image samples, three readbacks, normal
+shutdown and native diagnostics, and records process memory. Use `--case split`
+with a fresh log directory to require injected final-image split detection;
+`--case early` requires honest incomplete-archive reporting. `--seconds 12`
+extends a normal case for bounded post-reclamation memory observations.
+Statistics/representative PPMs live in each run's `Logs/TrianglePresent`.
+These captures precede OS/display scanout and can perturb GPU timing.
+## Resource lifetime and retirement
+
+Run `python -B Tests/ResourceLifetime.py <native-FrameGraphTriangle.exe>
+--logs build/lifetime-regression/<configuration>` separately in Debug/Release.
+The four-backend matrix checks recording/discard owners, 96 graph generations,
+compute buffer/image output, transfer copies, retained attachment views,
+reset/recompile and three zero-backlog/expired-owner diagnostic drains.
+Presentation stays fixed-color. `--epochs 200` extends to 6400 generations;
+`--backend VulkanDedicated --exclusive` checks existing ownership opt-ins.
+Each run owns/reaps its process, preserves project config and records process
+handles/private bytes plus `Logs/Lifetime.csv`. Vulkan VMA allocation counts
+must return to baseline; GL/D3D12 allocator statistics are explicitly unavailable.
+Drain waits are bounded diagnostic endpoints, not a per-frame engine workaround.
+Debug/Release four-backend `--epochs 20` and dedicated Vulkan `--exclusive
+--epochs 20` pass: 640 generations and 20 drained endpoints each. Evidence is in
+build/lifetime-regression/stress-{Debug,Release} and exclusive-{Debug,Release}.
+Error/timeout runs also reap their child and retain exit/memory evidence. Raw
+Texture2D is covered by recording/discard; actual Texture2D GPU pixels use target
+attachments. All-native-object counts and long-run driver memory are not proved.

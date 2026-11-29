@@ -5,9 +5,18 @@
 #include "Platform/Vulkan/VulkanGraphicsPipeline.h"
 #include "Platform/Vulkan/VulkanComputePipeline.h"
 #include "GEngine/Graphics/Graphics.h"
+#include "Platform/Vulkan/VulkanStorageBuffer.h"
 
 namespace GEngine
 {
+	void VulkanCommandBuffer::TrackStorageBuffer(const Ref<StorageBuffer>& buffer)
+	{
+		const auto native = std::dynamic_pointer_cast<VulkanStorageBuffer>(buffer);
+		if (!native) throw std::invalid_argument("Vulkan storage binding requires a Vulkan buffer.");
+		if (std::find(m_StorageBuffers.begin(), m_StorageBuffers.end(), native) == m_StorageBuffers.end())
+			m_StorageBuffers.push_back(native);
+	}
+
 	void VulkanCommandBuffer::BeginRenderPass(Ref<FrameBuffer>& buffer)
 	{
 		BeginRenderPass(buffer, buffer ? buffer->GetRenderPass() : nullptr);
@@ -244,6 +253,7 @@ namespace GEngine
 
 		vkResetCommandBuffer(m_CommandBuffer, 0);
 		m_RetainedOwners.clear();
+		m_StorageBuffers.clear();
 		VK_CHECK_RESULT(vkBeginCommandBuffer(m_CommandBuffer, &beginInfo));
 
 
@@ -257,10 +267,15 @@ namespace GEngine
 	}
 	void VulkanCommandBuffer::EndPresentRender()
 	{
+		EndPresentRender({});
+	}
+	void VulkanCommandBuffer::EndPresentRender(const std::function<void(VkCommandBuffer)>& afterRenderPass)
+	{
 		if (m_Type == COMMAND_BUFFER_TYPE_GRAPHICS && m_FrameBuffer != nullptr)
 		{
 			m_FrameBuffer->EndPresentRender(this);
 		}
+		if (afterRenderPass) afterRenderPass(m_CommandBuffer);
 		VK_CHECK_RESULT(vkEndCommandBuffer(m_CommandBuffer));
 	}
 	void VulkanCommandBuffer::Begin()
@@ -274,6 +289,7 @@ namespace GEngine
 
 		vkResetCommandBuffer(m_CommandBuffer, 0);
 		m_RetainedOwners.clear();
+		m_StorageBuffers.clear();
 		VK_CHECK_RESULT(vkBeginCommandBuffer(m_CommandBuffer, &beginInfo));
 	}
 	Ref<VulkanCommandBuffer> VulkanCommandBuffer::Create(VkCommandBuffer buffer, CommandBufferType type)

@@ -1,5 +1,14 @@
 # RenderPipeline
 
+## Optional color-coherence diagnostic
+
+For default C++ mode set GENGINE_EXAMPLE_COLOR_COHERENCE_CHECK=1 and
+GENGINE_RENDER_PIPELINE_FRAME_LIMIT=120. A GPU archive retains the three target
+generations across rebuilds and verifies 120 frames of triangle colors on normal
+bounded exit. Expect `Triangle color coherence passed: 120 archived frames`.
+No archive is allocated in ordinary runs; no per-frame CPU readback is added.
+This verifies offscreen colors, not final swapchain pixels or physical scanout.
+
 ## Shader parser rollback checks
 
 After a normal engine/example build, run:
@@ -246,9 +255,19 @@ The final visible result is the offscreen target sampled by `PresentPass`.
 Expect a centered triangle alternating red intensity within the displayed quad;
 it remains visible after the offscreen aspect/size changes. Black output,
 stale images after rebuild, flicker or debug-layer lifetime errors are failures.
+The presentation quad uses AttachmentUvStartsAtTop for attachment sampling;
+the triangle must point upward on every backend. This fixes the Vulkan
+inversion found during the 2026-11-07 interactive closeout (default and P1).
 For manual verification run without the frame limit, resize the actual window,
 minimize/restore it and close normally after the two rebuilds. These interactive
 checks and long-run memory checks are separate from bounded offscreen rebuilds.
+Current-source CMake Debug/Release default-mode windows passed OS maximize
+resize, minimize/restore, visible upright color changes and normal close on
+OpenGL, Vulkan shared/dedicated and D3D12. All three compute readbacks passed;
+eight P1 120-frame switch/rollback/pixel regressions also passed. Logs and
+bounded memory observations: build/window-lifecycle and
+[lifecycle TODO](../../TODO/Integration/PresentationLifecycle.md).
+Arbitrary edge-drag/DPI/many-cycle stress and P2/P3 final-window checks remain open.
 The default C++ mode does not load assets; the P1 opt-in mode above validates
 explicit asset switching. Neither mode verifies final-present pixels. Camera
 stacking and post-processing are exercised by the separate P2/P3 modes above;

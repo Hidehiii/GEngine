@@ -53,6 +53,19 @@ namespace GEngine
 	class GENGINE_API RenderDevice
 	{
 	public:
+		struct LifetimeDiagnostics
+		{
+			bool ImmediateExecution = false;
+			bool SubmissionSerialsAvailable = false;
+			bool AllocationStatsAvailable = false;
+			uint64_t SubmittedSerial = 0, CompletedSerial = 0;
+			uint64_t PendingSubmissions = 0, PendingRetirements = 0;
+			// Context-owned submission tracking fences, not all device children.
+			uint64_t TrackingFenceObjects = 0;
+			uint64_t NativeAllocations = 0, AllocationBytes = 0;
+		};
+		// Render-thread diagnostic: polls completion without a GPU wait.
+		virtual LifetimeDiagnostics PollLifetimeDiagnostics() = 0;
 		enum class QueueOwnershipKind { None, TransferImage, ComputeBuffer };
 		virtual ~RenderDevice() = default;
 		virtual GraphicsQueue& GetQueue(CommandBufferType type) = 0;

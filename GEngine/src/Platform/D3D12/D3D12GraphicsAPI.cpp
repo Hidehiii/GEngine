@@ -505,6 +505,19 @@ namespace GEngine
 		D3D12Context::Get()->WaitForFence(COMMAND_BUFFER_TYPE_TRANSFER);
 		D3D12Context::Get()->WaitForTrackedSubmissions();
 	}
+	RenderDevice::LifetimeDiagnostics D3D12GraphicsAPI::PollLifetimeDiagnostics()
+	{
+		auto* context = D3D12Context::Get();
+		context->CollectDeferredReleases();
+		LifetimeDiagnostics result;
+		result.SubmissionSerialsAvailable = true;
+		result.SubmittedSerial = context->m_LastSubmission;
+		result.CompletedSerial = context->m_CompletedSubmission;
+		result.PendingSubmissions = context->m_PendingSubmissions.size();
+		result.PendingRetirements = context->m_DeferredReleases.size();
+		result.TrackingFenceObjects = context->m_TrackedFences.size();
+		return result;
+	}
 
 	void D3D12GraphicsAPI::TransitionResource(const Ref<CommandBuffer>& commandBuffer, const Ref<GraphicsResource>& resource,
 		GraphicsResourceState before, GraphicsResourceState after)
@@ -531,8 +544,22 @@ namespace GEngine
 			texture->TransitionResourceState(d3dCommandBuffer->GetCommandList(), ToD3D12ResourceState(after));
 			return;
 		}
-		auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(static_cast<ID3D12Resource*>(nativeResource),
-			ToD3D12ResourceState(before), ToD3D12ResourceState(after));
+		auto nativeBefore=ToD3D12ResourceState(before);
+		const auto nativeAfter=ToD3D12ResourceState(after);
+		// Undefined describes graph contents, not the native factory's initial state.
+		if (before==GraphicsResourceState::Undefined &&
+			(std::dynamic_pointer_cast<D3D12StorageBuffer>(resource) || std::dynamic_pointer_cast<D3D12StorageImage2D>(resource)))
+			nativeBefore=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+		if (nativeBefore==nativeAfter)
+		{
+			if (nativeAfter==D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+			{
+				auto dependency=CD3DX12_RESOURCE_BARRIER::UAV(static_cast<ID3D12Resource*>(nativeResource));
+				d3dCommandBuffer->GetCommandList()->ResourceBarrier(1,&dependency);
+			}
+			return;
+		}
+		auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(static_cast<ID3D12Resource*>(nativeResource),nativeBefore,nativeAfter);
 		d3dCommandBuffer->GetCommandList()->ResourceBarrier(1, &barrier);
 	}
 

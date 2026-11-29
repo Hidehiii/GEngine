@@ -28,9 +28,17 @@ namespace GEngine
 	}
 	void OpenGLCommandBuffer::SetViewport(const GraphicsViewport& viewport)
 	{
-		CheckViewport(viewport, m_FrameBuffer);
+		if (m_PresentationWidth && m_PresentationHeight && !m_FrameBuffer)
+		{
+			if (!viewport.Width || !viewport.Height ||
+				uint64_t(viewport.X) + viewport.Width > m_PresentationWidth ||
+				uint64_t(viewport.Y) + viewport.Height > m_PresentationHeight)
+				throw std::invalid_argument("Presentation viewport must be nonempty and in bounds.");
+		}
+		else CheckViewport(viewport, m_FrameBuffer);
 		m_Viewport = viewport;
-		const auto bottom = m_FrameBuffer->GetSpecification().Height - viewport.Y - viewport.Height;
+		const auto height = m_FrameBuffer ? m_FrameBuffer->GetSpecification().Height : m_PresentationHeight;
+		const auto bottom = height - viewport.Y - viewport.Height;
 		glViewport(viewport.X, bottom, viewport.Width, viewport.Height);
 		glEnable(GL_SCISSOR_TEST);
 		glScissor(viewport.X, bottom, viewport.Width, viewport.Height);
@@ -68,6 +76,18 @@ namespace GEngine
 	void OpenGLCommandBuffer::Begin()
 	{
 		m_FrameBuffer.reset();
+		m_PresentationWidth = m_PresentationHeight = 0;
+	}
+	void OpenGLCommandBuffer::BeginDefaultPresentation(uint32_t width, uint32_t height)
+	{
+		Begin();
+		m_PresentationWidth = width;
+		m_PresentationHeight = height;
+		SetViewport({ 0, 0, width, height });
+	}
+	void OpenGLCommandBuffer::EndDefaultPresentation()
+	{
+		m_PresentationWidth = m_PresentationHeight = 0;
 	}
 	void OpenGLCommandBuffer::End()
 	{
@@ -75,7 +95,7 @@ namespace GEngine
 	}
 	void OpenGLCommandBuffer::Render(Ref<GraphicsPipeline>& pipeline, uint32_t pass, uint32_t instanceCount, uint32_t indexCount)
 	{
-		if (!m_FrameBuffer)
+		if (!m_FrameBuffer && !m_PresentationWidth)
 		{
 			glDisable(GL_SCISSOR_TEST);
 			glViewport(0, 0, Graphics::GetViewportWidth(), Graphics::GetViewportHeight());

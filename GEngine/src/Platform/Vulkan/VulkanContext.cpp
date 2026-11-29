@@ -722,6 +722,15 @@ namespace GEngine
 		createInfo.imageExtent                              = extent;
 		createInfo.imageArrayLayers                         = 1;
 		createInfo.imageUsage                               = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (std::getenv("GENGINE_VULKAN_TRIANGLE_PRESENT_CHECK"))
+        {
+            if (!(swapChainSupportDetails.Capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+                throw std::runtime_error("Triangle present capture unsupported: swapchain lacks TRANSFER_SRC usage.");
+            if (surfaceFormat.format != VK_FORMAT_B8G8R8A8_UNORM && surfaceFormat.format != VK_FORMAT_B8G8R8A8_SRGB &&
+                surfaceFormat.format != VK_FORMAT_R8G8B8A8_UNORM && surfaceFormat.format != VK_FORMAT_R8G8B8A8_SRGB)
+                throw std::runtime_error("Triangle present capture unsupported: requires RGBA8/BGRA8 swapchain.");
+            createInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        }
 
 		QueueFamilyIndices          indices                 = m_QueueFamily;
 		uint32_t                    queueFamilyIndices[]    = { 
@@ -748,6 +757,11 @@ namespace GEngine
         createInfo.oldSwapchain                             = VK_NULL_HANDLE;
 
         VK_CHECK_RESULT(vkCreateSwapchainKHR(m_Device, &createInfo, nullptr, &m_SwapChain));
+        GE_CORE_INFO("Vulkan swapchain created: presentMode={} ({}), vsync={}, format={}, usage={}, extent={}x{}.",
+            presentMode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO" :
+                presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : "other",
+            static_cast<int>(presentMode), m_VSync, static_cast<int>(surfaceFormat.format),
+            createInfo.imageUsage, extent.width, extent.height);
 
         vkGetSwapchainImagesKHR(m_Device, m_SwapChain, &imageCount, nullptr);
         m_SwapChainImages.resize(imageCount);

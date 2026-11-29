@@ -6,6 +6,7 @@ namespace GEngine
 {
 
 	class VulkanCommandBuffer;
+	class VulkanTrianglePresentCheck;
 
 	class GENGINE_API VulkanGraphicsPresent : public GraphicsPresent
 	{
@@ -20,6 +21,7 @@ namespace GEngine
 		virtual Ref<GraphicsResource> GetPresentationResource() const override;
 
 	private:
+		Ref<VulkanTrianglePresentCheck> m_TrianglePresentCheck;
 		void CreatePresentationSemaphores();
 		void DestroyPresentationSemaphores();
 

@@ -52,7 +52,10 @@ namespace GEngine
 
 	void VulkanStorageImage2D::Bind(CommandBuffer* cmdBuffer, const uint32_t slot)
 	{
-		SetImageLayout(((VulkanCommandBuffer*)cmdBuffer)->GetCommandBuffer(), VK_IMAGE_LAYOUT_GENERAL);
+		// Graph dependencies precede the render pass; do not insert a redundant
+		// GENERAL-to-GENERAL barrier while binding an image inside that pass.
+		if (m_ImageLayout != VK_IMAGE_LAYOUT_GENERAL)
+			SetImageLayout(((VulkanCommandBuffer*)cmdBuffer)->GetCommandBuffer(), VK_IMAGE_LAYOUT_GENERAL);
 		m_ImageInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
 		m_ImageInfo.imageView	= m_ImageView;
 	}

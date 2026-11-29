@@ -1,5 +1,11 @@
 ## Off-screen command submission
 
+OpenGL presentation also honors existing `SetViewport` while the presenter is
+active. Its default-framebuffer dimensions are initialized at presentation Begin
+and cleared at End; graphics draws preserve viewport/scissor selected within
+that interval. The example MOTION_ONLY control exercises this path. No public
+signature or Vulkan/D3D12 behavior changes.
+
 Camera stacking adds two offscreen command operations (2026-11-01, verified by
 P2 Debug/Release runs on GL/Vulkan/D3D12). `BeginRenderPass(framebuffer, renderPass)` selects a device-created
 compatible pass: only load/store operations may differ from the framebuffer's

@@ -114,8 +114,9 @@ namespace
 	{
 	public:
 		GeometryPass(const Ref<StorageBuffer>& color, RenderGraph::TargetHandle target,
-			const Ref<UpdateColorPass>& producer)
-			: m_Color(color), m_Target(target), m_Producer(producer)
+			const Ref<UpdateColorPass>& producer, const Ref<ExampleColorCoherence>& coherence,
+			uint32_t width, uint32_t height)
+			: m_Color(color), m_Target(target), m_Producer(producer), m_Coherence(coherence), m_Width(width), m_Height(height)
 		{
 		}
 
@@ -146,6 +147,7 @@ namespace
 				});
 			pass.Read(m_Producer->GetUpdatedVersion(), RenderGraph::ResourceState::ShaderWrite,
 				GraphicsPipelineStage::FragmentShader);
+			if (m_Coherence) m_Coherence->Attach(builder.GetGraph(), m_Target, m_Width, m_Height);
 		}
 
 		void Execute(RenderPipelineContext&) override
@@ -156,6 +158,8 @@ namespace
 		Ref<StorageBuffer> m_Color;
 		RenderGraph::TargetHandle m_Target;
 		Ref<UpdateColorPass> m_Producer;
+		Ref<ExampleColorCoherence> m_Coherence;
+		uint32_t m_Width, m_Height;
 		Ref<GraphicsPipeline> m_Pipeline;
 		std::string mName = "Geometry";
 	};
@@ -198,12 +202,13 @@ namespace
 				material->SetResource<Texture2D>("GE_IMAGE_TEXTURE", targetTexture);
 				material->SetResource<Sampler>("GE_IMAGE_SAMPLER", Sampler::GetDefaultSampler());
 
+				const float top = Graphics::GetCapabilities().AttachmentUvStartsAtTop ? 0.0f : 1.0f;
 				const float vertices[][5] =
 				{
-					{-0.5f, -0.5f, 0.0f, 0.0f, 0.0f},
-					{ 0.5f, -0.5f, 0.0f, 1.0f, 0.0f},
-					{ 0.5f,  0.5f, 0.0f, 1.0f, 1.0f},
-					{-0.5f,  0.5f, 0.0f, 0.0f, 1.0f}
+					{-0.5f, -0.5f, 0.0f, 0.0f, 1.0f - top},
+					{ 0.5f, -0.5f, 0.0f, 1.0f, 1.0f - top},
+					{ 0.5f,  0.5f, 0.0f, 1.0f, top},
+					{-0.5f,  0.5f, 0.0f, 0.0f, top}
 				};
 				const uint32_t indices[] = {0, 1, 2, 2, 3, 0};
 				auto& device = Graphics::GetRenderDevice();
@@ -242,7 +247,7 @@ namespace GEngine
 		auto updatePass = CreateRef<UpdateColorPass>(m_Color, colorVersion);
 		AddPass(updatePass);
 
-		auto geometryPass = CreateRef<GeometryPass>(m_Color, m_Target, updatePass);
+		auto geometryPass = CreateRef<GeometryPass>(m_Color, m_Target, updatePass, m_ColorCoherence, m_Width, m_Height);
 		AddPass(geometryPass);
 
 		AddPass(CreateRef<PresentPass>(m_Target));
@@ -367,6 +372,7 @@ namespace GEngine
 		}();
 		if (frameLimit && m_FrameCount >= frameLimit)
 		{
+			if (!m_AssetChecks && m_Pipeline.GetColorCoherence()) m_Pipeline.GetColorCoherence()->Verify();
 			GE_INFO("RenderPipeline completed {} frames; requesting normal shutdown.", m_FrameCount);
 			Application::Get().Close();
 		}

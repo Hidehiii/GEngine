@@ -1,5 +1,11 @@
 # Render pipeline framework
 
+2026-11-07 default-mode interactive closeout and default/P1 attachment-UV
+orientation fix are owned by
+[PresentationLifecycle](../Integration/PresentationLifecycle.md). Default-mode
+Debug/Release window checks pass all four backend variants; eight P1 numeric/
+switch/rollback regressions pass. P2/P3 manual display checks remain separate.
+
 ## Planned pipeline extensions (2026-10-31)
 
 P1/P2/P3 implementation was authorized on 2026-11-01.

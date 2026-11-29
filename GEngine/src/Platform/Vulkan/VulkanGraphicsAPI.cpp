@@ -27,6 +27,57 @@
 
 namespace
 {
+	class StorageSubmissionPlan
+	{
+	public:
+		StorageSubmissionPlan(const GEngine::Ref<GEngine::VulkanCommandBuffer>& command, VkQueue queue,
+			std::vector<VkSemaphore>& waits, std::vector<VkSemaphore>& signals)
+		{
+			if (command->GetStorageBuffers().empty()) return;
+			auto* context = GEngine::VulkanContext::Get();
+			const std::array<VkQueue, 3> queues{ context->GetGraphicsQueue(), context->GetComputeQueue(), context->GetTransferQueue() };
+			const auto slot = std::find(queues.begin(), queues.end(), queue) - queues.begin();
+			if (slot == queues.size()) throw std::invalid_argument("Unknown Vulkan storage submission queue.");
+			m_Slot = static_cast<size_t>(slot);
+			m_Generation = GEngine::CreateRef<GEngine::VulkanStorageSubmission>();
+			m_Generation->Queue = queue;
+			for (size_t index = 0; index < queues.size(); ++index)
+			{
+				if (queues[index] == VK_NULL_HANDLE || queues[index] == queue) continue;
+				if (std::find(queues.begin(), queues.begin() + index, queues[index]) != queues.begin() + index) continue;
+				VkSemaphoreCreateInfo info{};
+				info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+				if (vkCreateSemaphore(context->GetDevice(), &info, nullptr, &m_Generation->Signals[index]) != VK_SUCCESS)
+					throw std::runtime_error("Failed to allocate Vulkan storage completion semaphore.");
+				signals.push_back(m_Generation->Signals[index]);
+			}
+			for (const auto& buffer : command->GetStorageBuffers())
+			{
+				const auto previous = buffer->GetSubmittedUsage();
+				if (!previous || previous->Queue == queue || previous->Consumed[m_Slot]) continue;
+				const auto semaphore = previous->Signals[m_Slot];
+				if (semaphore == VK_NULL_HANDLE) throw std::logic_error("Missing Vulkan storage completion signal.");
+				if (std::find(waits.begin(), waits.end(), semaphore) == waits.end())
+				{
+					waits.push_back(semaphore);
+					m_Previous.push_back(previous);
+				}
+			}
+		}
+
+		void Commit(const GEngine::Ref<GEngine::VulkanCommandBuffer>& command)
+		{
+			if (!m_Generation) return;
+			// Only a successful submission publishes a new immutable generation.
+			for (const auto& previous : m_Previous) previous->Consumed[m_Slot] = true;
+			for (const auto& buffer : command->GetStorageBuffers()) buffer->GetSubmittedUsage() = m_Generation;
+		}
+	private:
+		GEngine::Ref<GEngine::VulkanStorageSubmission> m_Generation;
+		std::vector<GEngine::Ref<GEngine::VulkanStorageSubmission>> m_Previous;
+		size_t m_Slot = 0;
+	};
+
 	struct VulkanResourceState
 	{
 		VkImageLayout Layout;
@@ -675,6 +726,9 @@ namespace GEngine
 		}
 
 		auto synchronization = TakeSubmissionSynchronization(commandBuffer.get());
+		const auto graphWaitCount = synchronization.WaitSemaphores.size();
+		StorageSubmissionPlan storage(vulkanCommandBuffer, queue,
+			synchronization.WaitSemaphores, synchronization.SignalSemaphores);
 		const auto& waits = synchronization.WaitSemaphores;
 		const auto& signals = synchronization.SignalSemaphores;
 		std::vector<VkPipelineStageFlags> waitStages(waits.size(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
@@ -689,8 +743,12 @@ namespace GEngine
 		submitInfo.signalSemaphoreCount = static_cast<uint32_t>(signals.size());
 		submitInfo.pSignalSemaphores = signals.data();
 		VulkanContext::Get()->SubmitTracked(queue, submitInfo);
-		for (auto semaphore : waits)
+		storage.Commit(vulkanCommandBuffer);
+		for (size_t index = 0; index < graphWaitCount; ++index)
+		{
+			const auto semaphore = waits[index];
 			VulkanContext::Get()->RetireResource([semaphore](VkDevice device) { vkDestroySemaphore(device, semaphore, nullptr); });
+		}
 	}
 
 	void VulkanGraphicsAPI::SubmitPresentationCommandBuffer(const Ref<CommandBuffer>& commandBuffer, VkSemaphore acquireSemaphore,
@@ -704,6 +762,9 @@ namespace GEngine
 		auto synchronization = TakeSubmissionSynchronization(commandBuffer.get());
 		synchronization.WaitSemaphores.push_back(acquireSemaphore);
 		synchronization.SignalSemaphores.push_back(presentSemaphore);
+		const auto graphWaitCount = synchronization.WaitSemaphores.size();
+		StorageSubmissionPlan storage(vulkanCommandBuffer, VulkanContext::Get()->GetGraphicsQueue(),
+			synchronization.WaitSemaphores, synchronization.SignalSemaphores);
 		std::vector<VkPipelineStageFlags> waitStages(synchronization.WaitSemaphores.size(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
 		VkCommandBuffer nativeCommandBuffer = vulkanCommandBuffer->GetCommandBuffer();
 		VkSubmitInfo submitInfo{};
@@ -716,9 +777,13 @@ namespace GEngine
 		submitInfo.signalSemaphoreCount = static_cast<uint32_t>(synchronization.SignalSemaphores.size());
 		submitInfo.pSignalSemaphores = synchronization.SignalSemaphores.data();
 		VulkanContext::Get()->SubmitTracked(VulkanContext::Get()->GetGraphicsQueue(), submitInfo, completionFence);
-		for (auto semaphore : synchronization.WaitSemaphores)
+		storage.Commit(vulkanCommandBuffer);
+		for (size_t index = 0; index < graphWaitCount; ++index)
+		{
+			const auto semaphore = synchronization.WaitSemaphores[index];
 			if (semaphore != acquireSemaphore)
 				VulkanContext::Get()->RetireResource([semaphore](VkDevice device) { vkDestroySemaphore(device, semaphore, nullptr); });
+		}
 	}
 
 	VulkanGraphicsAPI::SubmissionSynchronization VulkanGraphicsAPI::TakeSubmissionSynchronization(const CommandBuffer* commandBuffer)
@@ -736,11 +801,29 @@ namespace GEngine
 	{
 		VulkanContext::Get()->WaitForIdle();
 	}
+	RenderDevice::LifetimeDiagnostics VulkanGraphicsAPI::PollLifetimeDiagnostics()
+	{
+		auto* context = VulkanContext::Get();
+		context->CollectDeferredReleases();
+		LifetimeDiagnostics result;
+		result.SubmissionSerialsAvailable = true;
+		result.AllocationStatsAvailable = true;
+		result.SubmittedSerial = context->m_LastSubmission;
+		result.CompletedSerial = context->m_CompletedSubmission;
+		result.PendingSubmissions = context->m_PendingSubmissions.size();
+		result.PendingRetirements = context->m_DeferredReleases.size();
+		result.TrackingFenceObjects = context->m_PendingSubmissions.size();
+		VmaTotalStatistics statistics{};
+		vmaCalculateStatistics(context->GetVmaAllocator(), &statistics);
+		result.NativeAllocations = statistics.total.statistics.allocationCount;
+		result.AllocationBytes = statistics.total.statistics.allocationBytes;
+		return result;
+	}
 
 	void VulkanGraphicsAPI::TransitionResource(const Ref<CommandBuffer>& commandBuffer, const Ref<GraphicsResource>& resource,
 		GraphicsResourceState before, GraphicsResourceState after)
 	{
-		TransitionResource(commandBuffer, resource, { before }, { after });
+		TransitionResource(commandBuffer, resource, GraphicsResourceUsage{ before }, GraphicsResourceUsage{ after });
 	}
 
 	void VulkanGraphicsAPI::TransitionResource(const Ref<CommandBuffer>& commandBuffer, const Ref<GraphicsResource>& resource,
@@ -752,6 +835,8 @@ namespace GEngine
 
 		auto vulkanCommandBuffer = std::dynamic_pointer_cast<VulkanCommandBuffer>(commandBuffer);
 		GE_CORE_ASSERT(vulkanCommandBuffer, "Vulkan resource transitions require a Vulkan command buffer.");
+		if (!vulkanCommandBuffer) throw std::invalid_argument("Vulkan resource transitions require a Vulkan command buffer.");
+		vulkanCommandBuffer->Retain(resource);
 		if (before.State == after.State)
 		{
 			if (before.State == GraphicsResourceState::ShaderWrite)
@@ -853,6 +938,7 @@ namespace GEngine
 
 		auto vulkanCommandBuffer = std::dynamic_pointer_cast<VulkanCommandBuffer>(commandBuffer);
 		if (!vulkanCommandBuffer) throw std::invalid_argument("Vulkan resource transitions require a Vulkan command buffer.");
+		vulkanCommandBuffer->Retain(resource);
 		if (resource->GetResourceType() == GraphicsResourceType::Buffer)
 		{
 			if (!wholeRange) throw std::invalid_argument("Vulkan buffer transitions do not support subresource ranges.");

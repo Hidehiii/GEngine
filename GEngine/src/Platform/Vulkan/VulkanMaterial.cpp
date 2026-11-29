@@ -6,6 +6,7 @@
 #include "Platform/Vulkan/VulkanStorageImage2D.h"
 #include "Platform/Vulkan/VulkanCubeMap.h"
 #include "Platform/Vulkan/VulkanStorageBuffer.h"
+#include "Platform/Vulkan/VulkanCommandBuffer.h"
 #include "Platform/Vulkan/VulkanTexture2DCombineSampler.h"
 #include "Platform/Vulkan/VulkanCubeMapCombineSampler.h"
 
@@ -116,6 +117,7 @@ namespace GEngine
 			}
 			case SHADER_PROPERTY_TYPE_STORAGE_BUFFER:
 			{
+				static_cast<VulkanCommandBuffer*>(cmdBuffer)->TrackStorageBuffer(*static_cast<Ref<StorageBuffer>*>(prop.Ptr));
 				(*((Ref<StorageBuffer>*)prop.Ptr))->Bind(prop.Location);
 				break;
 			}

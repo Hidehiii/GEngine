@@ -53,6 +53,7 @@ namespace GEngine
 		VmaAllocator				GetVmaAllocator() { return m_VmaAllocator; }
 		VkDevice					GetDevice() { return m_Device; }
 		VkExtent2D					GetSwapChainExtent() { return m_SwapChainExtent; }
+		VkFormat GetSwapChainFormat() const { return m_SwapChainImageFormat; }
 		std::vector<VkImage>		GetSwapChainImage() { return m_SwapChainImages; }
 		VkPhysicalDevice			GetPhysicalDevice() { return m_PhysicalDevice; }
 		void						SetClearColor(Vector4 color) { m_ClearColor = color; }

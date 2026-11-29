@@ -97,3 +97,36 @@ in diagnostics that repeat execution before external frame completion.
 Debug/Release four-backend depth/LOAD matrices and Debug 6000-frame runs passed;
 the example checks actual-frame retention and replacement as well as repeated
 execution. Final evidence and untested variants are recorded in Phase 4.
+## Lifetime regression and diagnostics (2026-11-29)
+
+The implemented opt-in `GENGINE_EXAMPLE_LIFETIME_CHECK` example checks existing
+transient/imported resource and retained attachment APIs across Reset/recompile,
+replacement and GPU completion. `GetResourceLifetime` metadata is not a native
+completion token. Vulkan's state-only transition adapter uses typed forwarding;
+transition recordings retain referenced owners until reset, including ranges.
+Recording/discard probes never submit a failed dangling recording.
+`RenderDevice::PollLifetimeDiagnostics()` is a render-thread, nonblocking poll
+that may reclaim completed retirement entries. Check support flags before using
+serial/allocation fields: Vulkan provides VMA allocation totals, D3D12 has no
+allocation census, OpenGL has neither serial nor allocation census. Tracking
+fence counts cover context submission tracking only, not all native handles.
+The example's LIFETIME_CHECK mode performs graph reset/recompile, buffer/image
+compute/draw, texture-array copies, retained-view use and endpoint drain checks.
+No pooling/aliasing API or general external-native lifetime support is added.
+Logical Undefined does not force a COMMON native state for new D3D12 storage
+resources: factories establish UAV state and first-use barriers honor that state.
+Already-GENERAL Vulkan storage-image binding omits a redundant in-render-pass
+transition; declared read/write memory dependencies are still required. No
+storage descriptor capability is silently widened by these repairs.
+
+The diagnostic recycles idle command slots before its initial baseline and each
+32-generation endpoint, verifies numeric GPU output, then checks expired weak
+owners, zero retirement backlog and supported allocation equality. Debug/Release
+each pass four separate 640-generation backend runs plus Vulkan dedicated
+exclusive ownership. Original triangle/pipeline asset matrices also pass.
+See [ResourceOwnership](../../../TODO/Rendering/ResourceOwnership.md) for evidence
+and limits: raw transient Texture2D has recording/discard coverage; actual GPU
+Texture2D contents are exercised through target attachments and retained views.
+General external-native ownership and a census of all native objects remain
+outside this bounded regression. No existing graph API signature changes;
+the new RenderDevice virtual diagnostic requires rebuilding clients.

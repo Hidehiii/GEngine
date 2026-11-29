@@ -1,5 +1,64 @@
 ## GPU resource lifetime
 
+Implemented bounded lifetime regression (2026-11-29), owned by
+[ResourceOwnership](../../../TODO/Rendering/ResourceOwnership.md). Graph
+first/last-use metadata describes graph usage, not native completion.
+Vulkan resource transitions now retain recording-owned references, including
+ranges; the state-only adapter forwards explicit usage objects instead of
+self-recursing. The opt-in example records a barrier, drops caller/graph owners,
+then discards the recording without submission. Deferred backends retain the
+owner until reset; immediate OpenGL execution is treated separately. Failed
+ownership probes discard invalid recording before reporting, never submitting it.
+RenderDevice::PollLifetimeDiagnostics polls native completion without waiting.
+Vulkan reports VMA counts and tracked submission fences; D3D12 reports context
+queue serial/backlog/tracking-fence counts with allocation statistics explicitly
+unavailable; OpenGL reports immediate recording execution and unavailable serial/
+allocation statistics. It does not equate GL CPU execution with GPU completion.
+The opt-in example records real compute storage-buffer/image work, graphics
+consumption, transfer copies and late attachment-view use, resets the graphs
+immediately, and checks weak owners/native baselines at 32-generation diagnostic
+drains. Those explicit batch endpoint waits are not normal-frame lifetime fixes.
+The actual image workload additionally reproduced Vulkan VUID 07889 from an
+already-GENERAL storage image being rebound inside a render pass, and D3D12
+COMMON/UAV mismatch on transient storage first use. Rebinding now avoids only
+the redundant Vulkan transition; graph memory dependencies remain outside the
+pass. D3D12 maps logical Undefined contents to storage factories' real UAV state,
+preserving UAV memory dependencies.
+
+Startup and epoch endpoints both recycle the already-idle command pool before
+comparing allocation counts; startup probes otherwise contaminate the baseline.
+All observed weak owners expire at each endpoint, submitted/completed serials
+agree where supported, and pending submissions/retirements return to zero.
+Debug/Release builds and separate OpenGL, Vulkan shared/dedicated and D3D12
+640-generation/20-epoch runs pass, including numeric buffer/image/texture-array
+outputs. Vulkan dedicated exclusive ownership also passes 640 generations in
+both builds. VMA returns to 12 allocations each endpoint; tracking fences are
+bounded (Vulkan at most 10, D3D12 3 in these runs). Existing triangle and pipeline
+asset matrices pass separately. Evidence: build/lifetime-regression/{stress,
+exclusive,default,pipeline}-{Debug,Release}. This bounded acceptance does not
+certify arbitrary external native users, all native handle types, long-duration
+driver/process memory stability, pooling or aliasing.
+The isolated runner reaps its own child on error/timeout and preserves exit and
+process-memory evidence even when a runtime diagnostic rejects the workload.
+
+2026-11-07 color-coherence repair: Vulkan material
+bindings retain storage-buffer owners in each recording. Submission creates a
+generation with one independently consumable binary signal per other physical
+queue, waits for each bound buffer's previous cross-queue use, and publishes
+the generation only after submission. Presentation participates in the same
+tracking. Shared generations deduplicate waits; repeated consumers on the same
+queue inherit the already-established wait. Dropped recordings publish nothing.
+Generation semaphores retire through the context's all-queue serial watermark,
+including unused signals; no CPU/device-idle wait is added. Graph-declared
+dependencies remain in place. This is storage-buffer binding coverage, not a
+general solution for storage images, external native commands or CPU mutation.
+OpenGL/D3D12 synchronization and public interfaces are unchanged. Evidence and
+the concrete mixed-red pixel failure are in the lifecycle TODO.
+Tracking is render-thread-owned, like the existing submission maps. Final
+Debug/Release archive matrices, 20 Release dedicated repeats and dedicated
+6000-frame Debug/Release runs pass with bounded observed process memory and
+clean Vulkan diagnostics. This does not certify physical display scanout.
+
 Vulkan replacement uses monotonic submission serials. Graphics, compute, and
 transfer submissions have completion fences; presentation has an additional
 completion marker. A contiguous completion watermark retires resources,
@@ -79,3 +138,19 @@ graph treat them as ShaderWrite. This corrects the startup state contract;
 the validation/driver heap growth is a separate, still-open investigation.
 The corrected 60-second on/off runs after this state fix passed readbacks;
 private bytes still grew with validation on and stayed near-flat with it off.
+## Opt-in final-presentation triangle archive (2026-11-29)
+
+Vulkan-only diagnostic buffers are independent host-visible VMA allocations,
+initialized to null and owned by per-sample records. They do not own swapchain
+images. Completion callbacks are registered only after native presentation
+submission succeeds and follow the existing monotonic all-queue watermark.
+CPU checking waits for all callback flags through polling, invalidates host
+memory, then retires buffers. No recycled presentation fence is used as a
+permanent token, and no new CPU/device wait is added. Resize never overwrites
+captured storage; existing shutdown idle precedes archive cleanup. A partial
+archive is reported as incomplete rather than passed. Bounded Debug/Release
+shared/dedicated completion, normal/early shutdown and process memory evidence
+are recorded in PresentationLifecycle; this adds no pooling or cross-queue policy.
+Budget exhaustion during sampling reports unsupported/incomplete and retains
+already submitted buffers until their completion callbacks, then retires them.
+Completed archives impose no fresh archive-size budget on later window resizing.

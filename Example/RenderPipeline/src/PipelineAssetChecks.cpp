@@ -116,7 +116,8 @@ namespace GEngine
 				material->SetConstant<Vector2>("GE_IMAGE_TILING", Vector2{1,1});
 				material->SetResource<Texture2D>("GE_IMAGE_TEXTURE", texture);
 				material->SetResource<Sampler>("GE_IMAGE_SAMPLER", Sampler::GetDefaultSampler());
-				const float vertices[][5] = { {-0.5f,-0.5f,0,0,0}, {0.5f,-0.5f,0,1,0}, {0.5f,0.5f,0,1,1}, {-0.5f,0.5f,0,0,1} };
+				const float top = Graphics::GetCapabilities().AttachmentUvStartsAtTop ? 0.0f : 1.0f;
+				const float vertices[][5] = { {-0.5f,-0.5f,0,0,1-top}, {0.5f,-0.5f,0,1,1-top}, {0.5f,0.5f,0,1,top}, {-0.5f,0.5f,0,0,top} };
 				const uint32_t indices[] = {0,1,2,2,3,0};
 				auto buffer = device.CreateVertexBuffer(vertices, sizeof(vertices), 0, VERTEX_TOPOLOGY_TRIANGLE);
 				buffer->SetIndexBuffer(device.CreateIndexBuffer(indices, 6));

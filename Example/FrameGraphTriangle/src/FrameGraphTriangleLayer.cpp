@@ -1,5 +1,6 @@
 #include "FrameGraphTriangleLayer.h"
 #include "MsaaChecks.h"
+#include "LifetimeChecks.h"
 #include <GEngine/Graphics/Texture.h>
 #include <GEngine/Renderer/RenderGraph.h>
 #include <array>
@@ -37,6 +38,11 @@ namespace GEngine
 
 	void FrameGraphTriangleLayer::OnAttach()
 	{
+		if (std::getenv("GENGINE_EXAMPLE_LIFETIME_CHECK")) CheckLifetimeRecording();
+		if (m_ConstantColorPair && (!std::getenv("GENGINE_EXAMPLE_NO_REPLACEMENT") || m_SlowColor || m_MotionOnly))
+			throw std::invalid_argument("CONSTANT_COLOR_PAIR requires NO_REPLACEMENT and conflicts with SLOW_COLOR/MOTION_ONLY.");
+		if (std::getenv("GENGINE_VULKAN_TRIANGLE_PRESENT_CHECK") && Graphics::GetGraphicsAPI() != GRAPHICS_API_VULKAN)
+			throw std::invalid_argument("Triangle final presentation capture is supported only on Vulkan.");
         if (std::getenv("GENGINE_EXAMPLE_RESOURCE_CHECK"))
         {
             GE_INFO("GAsset resource check: reading envelope bytes.");
@@ -574,6 +580,27 @@ namespace GEngine
 		material->SetResource("ColorData", m_Color);
 		auto vertexBuffer = VertexBuffer::Create(vertices, sizeof(vertices));
 		m_Pipeline = device.CreateGraphicsPipeline(material, vertexBuffer);
+		if (m_ConstantColorPair)
+		{
+			m_ConstantVertexBuffer = vertexBuffer;
+			const char* paths[] = { "Assets/Shaders/PresentConstantHigh.gasset", "Assets/Shaders/PresentConstantLow.gasset" };
+			for (size_t index = 0; index < m_ConstantPipelines.size(); ++index)
+			{
+				m_ConstantMaterials[index] = device.CreateMaterial(Shader::Create(paths[index]),
+					"ConstantPresent" + std::to_string(index));
+				m_ConstantPipelines[index] = device.CreateGraphicsPipeline(m_ConstantMaterials[index], vertexBuffer);
+			}
+			GE_INFO("Constant color-pair presentation enabled: literal shaders, no presentation color-buffer binding; original compute/offscreen work retained.");
+		}
+		if (m_MotionOnly)
+		{
+			if (std::getenv("GENGINE_EXAMPLE_NO_MOVEMENT"))
+				throw std::invalid_argument("MOTION_ONLY conflicts with NO_MOVEMENT.");
+			m_StablePipeline = m_Pipeline;
+			m_StableMaterial = material;
+			m_StableVertexBuffer = vertexBuffer;
+			GE_INFO("Motion-only control: viewport motion every 30 frames; resource replacements disabled.");
+		}
 		m_ComputeFirstColor = device.CreateStorageBuffer(16);
 		m_ComputeFirstColor->SetData(sizeof(initialColor), initialColor);
 		auto computeFirstMaterial = device.CreateMaterial(shader, "ComputeFirstGraphics");
@@ -594,7 +621,7 @@ namespace GEngine
 		const auto computeFirstInitial = m_Graph.GetVersion(m_Graph.ImportStorageBuffer(
 			"ComputeFirstColor", m_ComputeFirstColor, RenderGraph::ResourceState::ShaderWrite));
 		auto computeFirst = m_Graph.BuildComputePass("ComputeFirstColor", [this](const Ref<CommandBuffer>& command)
-			{ command->Compute(m_ComputeFirstComputePipeline, 0, 1, 1, 1); });
+			{ if (m_UpdateColor) command->Compute(m_ComputeFirstComputePipeline, 0, 1, 1, 1); });
 		const auto computeFirstUpdated = computeFirst.Write(computeFirstInitial,
 			RenderGraph::ResourceState::ShaderWrite, GraphicsPipelineStage::Compute);
         if (std::getenv("GENGINE_EXAMPLE_DISCARD_RECORDING"))
@@ -608,14 +635,16 @@ namespace GEngine
             GE_INFO("Discarded a graphics UAV recording before the compute-first graph.");
         }
 		const auto initialVersion = m_Graph.GetVersion(m_Graph.ImportStorageBuffer("ColorData", m_Color, RenderGraph::ResourceState::ShaderWrite));
-		auto first = m_Graph.BuildGraphicsPass("ReadPreviousColor", target, [this](const Ref<CommandBuffer>& command) { command->Render(m_Pipeline, 0); });
+		auto first = m_Graph.BuildGraphicsPass("ReadPreviousColor", target, [this](const Ref<CommandBuffer>& command) { RenderTriangle(command); });
 		first.Read(initialVersion, RenderGraph::ResourceState::ShaderWrite, GraphicsPipelineStage::FragmentShader);
-		auto compute = m_Graph.BuildComputePass("UpdateColor", [this](const Ref<CommandBuffer>& command) { command->Compute(m_ComputePipeline, 0, 1, 1, 1); });
+		auto compute = m_Graph.BuildComputePass("UpdateColor", [this](const Ref<CommandBuffer>& command)
+			{ if (m_UpdateColor) command->Compute(m_ComputePipeline, 0, 1, 1, 1); });
 		auto updated = compute.Write(initialVersion, RenderGraph::ResourceState::ShaderWrite, GraphicsPipelineStage::Compute);
 		auto final = m_Graph.BuildGraphicsPass("ReadUpdatedColor", target, [this](const Ref<CommandBuffer>& command)
-			{ command->Render(m_Pipeline, 0); command->Render(m_ComputeFirstPipeline, 0); });
+			{ RenderTriangle(command); command->Render(m_ComputeFirstPipeline, 0); });
 		final.Read(updated, RenderGraph::ResourceState::ShaderWrite, GraphicsPipelineStage::FragmentShader);
 		final.Read(computeFirstUpdated, RenderGraph::ResourceState::ShaderWrite, GraphicsPipelineStage::FragmentShader);
+		if (m_ColorCoherence) m_ColorCoherence->Attach(m_Graph, m_Target, 512, 512);
 
 		std::array<uint8_t, 4> sourcePixel{ 255, 0, 0, 255 };
 		const std::array<uint8_t, 4> initialPixel{ 0, 0, 0, 255 };
@@ -698,6 +727,43 @@ namespace GEngine
 
 	void FrameGraphTriangleLayer::OnRender()
 	{
+		if (std::getenv("GENGINE_EXAMPLE_LIFETIME_CHECK"))
+		{
+			try
+			{
+				if (!m_LifetimeChecks) m_LifetimeChecks=CreateRef<LifetimeChecks>();
+				++m_RenderCount;
+				m_LifetimeChecks->Tick(GraphicsPresent::GetCommandBuffer());
+				m_LifetimeChecks->AfterTick();
+			}
+			catch (const std::exception& error)
+			{
+				GE_ERROR("Lifetime regression failed: {}", error.what());
+				Log::GetClientLogger()->flush();
+				throw;
+			}
+			return;
+		}
+		static const auto colorInterval = []()
+		{
+			const auto* value = std::getenv("GENGINE_EXAMPLE_COLOR_INTERVAL_MS");
+			if (!value) return std::chrono::milliseconds(1000);
+			char* end = nullptr;
+			const auto interval = std::strtoul(value, &end, 10);
+			if (value[0] < '0' || value[0] > '9' || *end != '\0' || interval < 1 || interval > 60000)
+				throw std::invalid_argument("Color interval must be 1 through 60000 milliseconds.");
+			return std::chrono::milliseconds(interval);
+		}();
+		const auto now = std::chrono::steady_clock::now();
+		m_UpdateColor = !m_SlowColor || now - m_LastColorUpdate >= colorInterval;
+		if (m_UpdateColor)
+		{
+			++m_ColorUpdates;
+			if (m_SlowColor)
+				GE_INFO("Slow color update {} at frame {}, interval {} ms.", m_ColorUpdates,
+					m_RenderCount, std::chrono::duration_cast<std::chrono::milliseconds>(now - m_LastColorUpdate).count());
+			m_LastColorUpdate = now;
+		}
 		if ((m_RenderCount == 0 || m_RenderCount == 30 || m_RenderCount == 60) &&
 			std::getenv("GENGINE_EXAMPLE_MSAA_CHECK")) RunMsaaChecks();
 		if (std::getenv("GENGINE_EXAMPLE_MSAA_CHECK") && m_RenderCount < 120)
@@ -707,9 +773,17 @@ namespace GEngine
 			if (m_RenderCount == 119) m_MsaaFrameChecks.reset();
 		}
 		static const bool replaceResources = std::getenv("GENGINE_EXAMPLE_NO_REPLACEMENT") == nullptr;
-		if (++m_RenderCount % 30 == 0 && replaceResources)
+		static const bool moveTriangle = std::getenv("GENGINE_EXAMPLE_NO_MOVEMENT") == nullptr;
+		if (m_MotionOnly && (m_Pipeline != m_StablePipeline ||
+			m_Pipeline->GetMaterial() != m_StableMaterial || m_Pipeline->GetVertexBuffer() != m_StableVertexBuffer))
+			throw std::runtime_error("Motion-only resource identity changed.");
+		++m_RenderCount;
+		if (m_MotionOnly && m_RenderCount % 30 == 0 && m_RenderCount <= 120)
+			GE_INFO("Motion-only frame {}: position={}, replacements=0, stable resource identities verified.",
+				m_RenderCount, (m_RenderCount / 30) % 2);
+		if (m_RenderCount % 30 == 0 && replaceResources && !m_MotionOnly)
 		{
-			const float offset = (m_RenderCount / 30) % 2 ? 0.15f : -0.15f;
+			const float offset = moveTriangle ? ((m_RenderCount / 30) % 2 ? 0.15f : -0.15f) : 0.0f;
 			const float vertices[] = {
 				offset, 0.65f, 0.0f,
 				0.65f + offset, -0.55f, 0.0f,
@@ -723,19 +797,23 @@ namespace GEngine
 			// Preserve the render-pass replacement regression from the other branch.
 			auto frameBuffer = m_Graph.GetFrameBuffer(m_Target);
 			frameBuffer->SetRenderPassOperation(frameBuffer->GetRenderPass()->GetSpecification().Operation);
+			if (!moveTriangle && m_RenderCount <= 120)
+				GE_INFO("Stationary resource replacement at frame {}.", m_RenderCount);
 		}
 		m_Graph.ExecuteGpu(GraphicsPresent::GetCommandBuffer());
 		if (m_RenderCount == 119)
 		{
+			if (m_ColorCoherence) m_ColorCoherence->Verify();
 			float result[4]{};
 			m_Color->ReadData(sizeof(result), result);
-			if (std::abs(result[0] - 0.15f) > 0.001f || std::abs(result[1] - 0.45f) > 0.001f ||
+			const float expectedRed = m_ColorUpdates % 2 ? 0.15f : 0.95f;
+			if (std::abs(result[0] - expectedRed) > 0.001f || std::abs(result[1] - 0.45f) > 0.001f ||
 				std::abs(result[2] - 0.12f) > 0.001f || std::abs(result[3] - 1.0f) > 0.001f)
 				throw std::runtime_error("GPU graph compute readback mismatch.");
 			GE_INFO("GPU graph compute readback passed after 119 frames.");
 			float computeFirstResult[4]{};
 			m_ComputeFirstColor->ReadData(sizeof(computeFirstResult), computeFirstResult);
-			if (std::abs(computeFirstResult[0] - 0.15f) > 0.001f ||
+			if (std::abs(computeFirstResult[0] - expectedRed) > 0.001f ||
 				std::abs(computeFirstResult[1] - 0.45f) > 0.001f ||
 				std::abs(computeFirstResult[2] - 0.12f) > 0.001f ||
 				std::abs(computeFirstResult[3] - 1.0f) > 0.001f)
@@ -752,11 +830,41 @@ namespace GEngine
 		}
 	}
 
+	void FrameGraphTriangleLayer::RenderTriangle(const Ref<CommandBuffer>& command)
+	{
+		if (!m_MotionOnly)
+		{
+			command->Render(m_Pipeline, 0);
+			return;
+		}
+		const auto original = command->GetViewport();
+		auto moving = original;
+		// Shift command state rather than mutate GPU-visible buffer contents.
+		moving.Width = std::max(1u, original.Width * 7 / 10);
+		if ((m_RenderCount / 30) % 2) moving.X += original.Width - moving.Width;
+		command->SetViewport(moving);
+		command->Render(m_Pipeline, 0);
+		command->SetViewport(original);
+	}
+
 	void FrameGraphTriangleLayer::OnPresent()
 	{
 		// RenderSystem imports the presentation target, records the portable
 		// Present -> RenderTarget -> Present state usage, then dispatches this draw.
-		GraphicsPresent::Render(m_Pipeline, 0);
+		if (m_LifetimeChecks) GraphicsPresent::Render(m_LifetimeChecks->PresentPipeline(),0);
+		else if (m_ConstantColorPair)
+		{
+			const auto index = m_ColorUpdates % 2;
+			auto& pipeline = m_ConstantPipelines[index];
+			if (pipeline->GetMaterial() != m_ConstantMaterials[index] || pipeline->GetVertexBuffer() != m_ConstantVertexBuffer)
+				throw std::runtime_error("Constant presentation resource identity changed.");
+			GraphicsPresent::Render(pipeline, 0);
+			++m_ConstantDrawCounts[index];
+			if (m_RenderCount == 120)
+				GE_INFO("Constant color-pair presentation verified: high={}, low={}, stable resources; original color updates={}.",
+					m_ConstantDrawCounts[0], m_ConstantDrawCounts[1], m_ColorUpdates);
+		}
+		else RenderTriangle(GraphicsPresent::GetCommandBuffer());
 		static const uint64_t frameLimit = []()
 		{
 			const auto* value = std::getenv("GENGINE_EXAMPLE_FRAME_LIMIT");
@@ -778,6 +886,7 @@ namespace GEngine
                 GE_INFO("Resource archive check passed at shutdown: no extracted Assets; writable cache and logs remain separate.");
             }
 			GE_INFO("FrameGraphTriangle completed {} frames; requesting normal shutdown.", m_RenderCount);
+			if (m_LifetimeChecks) m_LifetimeChecks->Finish();
 			Application::Get().Close();
 		}
 	}

@@ -1,5 +1,163 @@
 # FrameGraphTriangle
 
+## Resource lifetime regression
+
+Set `GENGINE_EXAMPLE_LIFETIME_CHECK=1` and `GENGINE_EXAMPLE_FRAME_LIMIT=120`;
+omit other example diagnostic flags. Default three epochs exercise 96 resource
+generations. `GENGINE_LIFETIME_EPOCHS=3..200` extends the workload; choose a frame
+limit at least epochs*32. The visible output is fixed-color, not rapid flashing.
+Each generation runs compute buffer/image writes, graphics consumption, transfer
+copies, repeated compilation, immediate graph reset and later use of retained
+attachment views. Sizes alternate 4/8 pixels. At each 32-generation endpoint the
+diagnostic waits/drains, checks all reference pixels and expired weak owners,
+and checks zero submission/retirement backlog plus Vulkan allocation baseline.
+Expect recording/discard, epoch-drained and `Lifetime regression passed` markers,
+normal shutdown and `Logs/Lifetime.csv`. These endpoint waits are diagnostic,
+not a rendering performance/lifetime workaround. GL native allocator/serial and
+D3D12 allocator statistics are explicitly unavailable. Initial Texture2D barrier
+probes cover discard ownership; actual GPU texture pixels use target attachments.
+Startup recycles idle command slots before taking the allocation baseline.
+Debug/Release each pass four separate 640-generation/20-drain runs and Vulkan
+dedicated exclusive runs, with clean native diagnostics, numeric output and
+normal shutdown. Evidence: build/lifetime-regression/stress-{Debug,Release}
+and exclusive-{Debug,Release}. This is bounded coverage, not a census of all
+native objects or proof of long-duration driver memory stability.
+
+2026-11-29 status: user accepts the tested rendering logic as clear. The faint
+shape remaining across applications is recorded separately as an unresolved
+physical-display observation, not a confirmed hardware diagnosis or new engine
+fault. Continue only bounded low-frequency controls for this closeout; do not
+interpret earlier rapid-color launch recipes as a request to restart them.
+Eight four-second Debug/Release controls with SLOW_COLOR=1, NO_MOVEMENT=1,
+VSync=1 and normal resource replacement pass all three original readbacks,
+four one-second updates and normal exit across OpenGL, Vulkan shared/dedicated
+and D3D12. Evidence: `build/accepted-rendering`. No test window remains open.
+
+## Literal-color presentation comparison
+
+Set `GENGINE_EXAMPLE_CONSTANT_COLOR_PAIR=1` and
+`GENGINE_EXAMPLE_NO_REPLACEMENT=1`. Omit SLOW_COLOR/MOTION_ONLY. The triangle
+stays centered and alternates the original low/high colors each frame using two
+preloaded literal shaders; the final draw binds no color buffer or uniform.
+The original compute/offscreen workload and three readbacks continue. Expect
+`Constant color-pair presentation verified: high=60, low=60` at frame 120.
+Use GraphicsAPI 2, VSync 1 and dedicated queues for the current visual comparison.
+Optionally enable GENGINE_VULKAN_TRIANGLE_PRESENT_CHECK and a 1200-frame limit
+to verify final color/parity. Without the limit, observe color splitting/residual
+silhouettes for 20 seconds, then close normally. This is an isolated diagnostic
+whose changed final dependencies can affect timing, not a proven bug fix.
+Debug/Release four-backend pair smoke and default matrices pass. Reproduce pair
+smoke with `Tests/RenderingFoundation.py --constant-color-pair` and Vulkan final
+RGB/parity checks with `Tests/VulkanTrianglePresent.py --constant-pair`, supplying
+the executable and fresh `--logs` path as in Tests/README.md. Evidence lives in
+`build/constant-pair`. The current visible pair's physical-display result remains
+pending; numerical GL/D3D12 final RGB, extended resize and memory are not covered.
+User feedback now confirms simultaneous two-color regions/bands in this literal
+pair control. Final ColorData consumption is not necessary for the reported
+symptom. Sparse GPU and foreground window samples remain uniform; the lifecycle
+TODO keeps physical-display diagnosis open rather than claiming a fix.
+
+## Final-window Vulkan triangle archive
+
+Set `GENGINE_VULKAN_TRIANGLE_PRESENT_CHECK=1`,
+`GENGINE_VULKAN_DEDICATED_QUEUES=1`, and `GENGINE_EXAMPLE_NO_REPLACEMENT=1`.
+Select GraphicsAPI 2 and VSync 1; omit slow-color/motion-only flags.
+Set `GENGINE_EXAMPLE_FRAME_LIMIT=1200` for a bounded check or omit it to observe.
+The backend captures 32 final swapchain images at a 31-presentation stride,
+then checks each triangle's RGB consistency after GPU completion. Expect
+`Triangle present coherence passed`, an archive-release marker, the three
+frame-119 readbacks and normal bounded shutdown. A color split fails with
+statistics and PPM evidence under `Logs/TrianglePresent`; an exit before enough
+samples reports incomplete capture. A single foreground color on black is
+required; do not combine ImGui, MSAA or arbitrary test shaders with this checker.
+Memory is bounded to 256 MiB; unsupported format/usage fails explicitly. If
+samples exceed the budget, capture reports unsupported/incomplete and safely
+retires samples while the window continues rendering. A completed archive does
+not constrain subsequent resize dimensions.
+Resize should preserve per-sample dimensions/storage and the selected mode is
+logged on recreation. No per-frame CPU/GPU wait is added, but GPU copies and
+one-time CPU checking can affect timing. Captures precede physical scanout.
+Other backends explicitly reject the Vulkan-only example flag. Verification
+for this diagnostic is recorded in the lifecycle TODO, separately from older
+offscreen color-archive results.
+Current Debug/Release shared/dedicated final-image controls pass, including
+deliberately split output and incomplete early shutdown. See
+`Tests/VulkanTrianglePresent.py` and `build/final-present` for reproducible
+normal/split/early runs, CSV memory samples and saved images. After a diagnostic
+budget correction, the visible Release window passes post-capture maximize and
+restore. Mid-capture resize/budget exhaustion and unsupported hardware paths are
+not runtime-verified; user physical-display feedback remains pending.
+
+## Motion with stable resources
+
+Set `GENGINE_EXAMPLE_MOTION_ONLY=1`, `GENGINE_EXAMPLE_SLOW_COLOR=1` and
+`GENGINE_EXAMPLE_COLOR_INTERVAL_MS=100`; omit `GENGINE_EXAMPLE_NO_MOVEMENT`
+(the combination is rejected). Select GraphicsAPI 2, VSync 1 and
+`GENGINE_VULKAN_DEDICATED_QUEUES=1` for the current visual comparison.
+All every-30-frame replacements are skipped. Existing per-draw viewport state
+alternates horizontally every 30 frames; its width is 70% of the target, so
+the triangle is narrower than the default. No shader/buffer update implements
+motion. Offscreen and final-window primary draws use the same control, restoring
+the viewport before other draws. The compute-first offscreen triangle stays fixed.
+Expect four `Motion-only frame` markers at 30/60/90/120 with replacements=0
+and stable pipeline/material/vertex-buffer identities, plus three readback passes.
+For bounded checks set `GENGINE_EXAMPLE_SECONDS=4`; for observation omit limits.
+Resize should retain in-bounds motion and normal close should exit cleanly.
+Watch for internal color splits or residual silhouettes; offscreen coherence
+does not certify final-window pixels or physical display behavior.
+Current-source Debug/Release builds and four-second checks pass on OpenGL,
+Vulkan shared/dedicated and D3D12: 64 archived frames, three numeric readbacks,
+four identity/motion markers and normal exit per run. Eight default 120-frame
+regressions also pass. Logs: `build/motion-only/verified` and
+`build/motion-only/default-{Debug,Release}`. The user reports apparently no
+tearing in the visible 100 ms motion-only control. Original per-frame colors,
+combined motion/replacement, and extended resize/memory behavior remain open
+in the lifecycle TODO.
+
+For a stationary comparison with the 100 ms color control, add
+`GENGINE_EXAMPLE_NO_REPLACEMENT=1`. This disables resource replacement and
+position jumps together while preserving GPU color updates; it is not an
+independent test of motion versus resource lifetime.
+
+Use `GENGINE_EXAMPLE_NO_MOVEMENT=1` without NO_REPLACEMENT to keep the triangle
+stationary while replacing resources every 30 frames. Expect replacement log
+markers at frames 30/60/90/120; color updates and rendering continue normally.
+
+Set `GENGINE_EXAMPLE_SLOW_COLOR=1` for a one-second color-toggle control with
+normal rendering speed. Both compute updates are gated; no sleep or new GPU
+wait is added. Expect an orange/dark-red change about once per second and
+`Slow color update` log lines at intervals of at least 1000 ms. Observe whether
+a single switch splits the triangle internally. Default behavior is unchanged.
+Add `GENGINE_EXAMPLE_COLOR_INTERVAL_MS=100` for ten switches per second.
+Intervals accept 1..60000 ms and default to 1000 ms; rendering is not throttled.
+
+Interactive color isolation (2026-11-08): the isolated run assets under
+`build/window-lifecycle/user-visible-20261108-fixed-rgb` fix fragment RGB to
+orange but retain ColorData alpha reads, compute updates and resource replacement.
+Vulkan dedicated queues and VSync=1 match the preceding user-visible control.
+This diagnoses rapid color alternation only; it does not eliminate buffer reads
+or prove final presentation correctness. Project shader assets remain unchanged.
+
+## Optional color-coherence diagnostic
+
+Set GENGINE_EXAMPLE_COLOR_COHERENCE_CHECK=1 and GENGINE_EXAMPLE_FRAME_LIMIT=120.
+The example archives the first 64 rendered frames into distinct GPU array
+layers before the later empty attachment-clear pass, then checks triangle pixel
+colors at frame 119. Expect `Triangle color coherence passed: 64 archived frames`.
+Mixed red values, insufficient triangle coverage or a missing marker fail the
+diagnostic. Normal runs allocate no archive. See [regression commands](../../Tests/README.md#triangle-color-coherence).
+This does not capture final swapchain pixels or certify physical scanout.
+
+## Interactive lifecycle verification (2026-11-07)
+
+Current-source CMake Debug/Release windows passed visible color/motion, OS
+maximize resize, minimize/restore, three frame-119 GPU readbacks and normal
+title-bar close on OpenGL, Vulkan shared/dedicated and D3D12. The local backend
+configuration was preserved through isolated working directories. See
+[lifecycle evidence](../../TODO/Integration/PresentationLifecycle.md) for logs,
+known GL performance warnings, bounded memory and remaining edge-drag/DPI/stress
+coverage. Historical unverified statements below describe their original batches.
+
 ## Required Agility SDK (2026-11-01)
 
 CMake/Premake require the prepared Agility 1.619.5 runtime through

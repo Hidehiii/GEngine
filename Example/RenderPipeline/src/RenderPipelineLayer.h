@@ -3,6 +3,7 @@
 #include <GEngine.h>
 #include <GEngine/Renderer/RenderPipeline.h>
 #include "PipelineAssetChecks.h"
+#include "../../Common/ColorCoherenceChecks.h"
 
 namespace GEngine
 {
@@ -12,6 +13,7 @@ namespace GEngine
 		ForwardRenderPipeline() = default;
 		void Resize(uint32_t width, uint32_t height);
 		RenderGraph::TargetHandle GetTarget() const { return m_Target; }
+		const Ref<ExampleColorCoherence>& GetColorCoherence() const { return m_ColorCoherence; }
 
 		Ref<StorageBuffer>& GetColor()
 		{
@@ -23,6 +25,7 @@ namespace GEngine
 
 	private:
 		Ref<StorageBuffer> m_Color;
+		Ref<ExampleColorCoherence> m_ColorCoherence = ExampleColorCoherence::CreateIfEnabled();
 		RenderGraph::TargetHandle m_Target = RenderGraph::InvalidTarget;
 		uint32_t m_Width = 512, m_Height = 512;
 	};

@@ -1,5 +1,202 @@
 ## Frame work and graph
 
+2026-11-29 closeout: the user accepts rendering logic as clear for the tested
+scope, supported by backend readbacks, coherent final GPU samples, literal-pair
+parity and normal digital recording. Remaining physical-screen residuals are a
+separate observation, with no established hardware diagnosis or recovery yet.
+Continue bounded existing low-frequency controls; no architecture, resource
+ownership or synchronization change is introduced by this acceptance.
+Eight post-closeout four-second low-frequency controls pass separately in
+Debug/Release on OpenGL, Vulkan shared/dedicated and D3D12, with three readbacks,
+stationary replacement, timed updates and normal exit. They gate compute as
+well as colors and supplement, rather than replace, earlier per-frame evidence.
+No test process remains running; display residual recovery is still unverified.
+
+2026-11-29 faint-red residual report outside the test window suspends further
+rapid-color controls. The previous test process is already absent. Screenshot
+content versus physical-panel retention remains unresolved in the lifecycle
+TODO; no rendering architecture, lifetime or synchronization fix is inferred.
+The user confirms the residual stays fixed across other applications. Display-
+path retention is suspected, not proven permanent damage; tests remain stopped
+pending display rest and model-specific guidance. Engine behavior is unchanged.
+
+Post-NVIDIA-update inspection (2026-11-29): the literal-pair final archive still
+contains alternating low/high colors. Sample timing changes from ~946.8 to
+~165.6 presentations/s across restart, consistent with a pacing change without
+proving the host's driver setting. User reports colors appear steady. This is
+not yet spatial-tearing acceptance. A planned presentation-only one-second color
+gate is tracked in the lifecycle TODO; compute frequency must remain independent.
+No architecture/source or synchronization change is introduced by this inspection.
+
+2026-11-29 NVIDIA-setting restart: the user changed driver configuration and
+the same constant-pair application was restarted without editing Config.ini or
+engine code. Its checks pass; physical-display feedback remains pending in the
+lifecycle TODO. No architecture or synchronization change is introduced.
+
+Desktop-recording review (2026-11-29): nine representative frames are uniform;
+all 91 frames have a single low/high color in a checked triangle interior ROI.
+This supports the user's distinction between normal digital recording and a
+visible physical-screen split. It prioritizes downstream presentation/driver/
+display inspection but does not certify every refresh or localize a defect.
+No architecture or synchronization code changes follow from this review.
+
+Phone-video review (2026-11-29): 61 frames at 30 fps show varying horizontal
+orange/green bands in the triangle. This records the spatial pattern but does
+not localize its pipeline stage; camera exposure can combine different phases
+of rapid screen colors. Uniform digital samples and the user's naked-eye report
+remain distinct evidence. Screen-recording/display-setting checks are tracked
+in the lifecycle TODO; no architecture or synchronization change is introduced.
+
+Latest visible result (2026-11-29): the user reports a simultaneous two-color
+boundary/band inside the literal-color-pair triangle. Final ColorData reads are
+therefore not necessary for the reported symptom. The 32 GPU samples and three
+additional foreground window captures are uniform; they do not certify every
+frame or physical scanout. Presentation/display-stage localization remains open
+in the lifecycle TODO. This feedback changes no architecture or synchronization.
+
+CONSTANT_COLOR_PAIR is an example-only opt-in: two preloaded literal-color
+shaders/materials/pipelines share a stable vertex buffer and are selected only
+for final presentation by compute-update parity. The original compute/offscreen
+graph remains intact. No uniforms or color-buffer bindings exist in these final
+shaders; no new GPU waits or backend interfaces are added. The mode requires
+NO_REPLACEMENT and rejects slow colors/motion-only. This deliberately changes
+final resource dependencies and may affect timing. Verification is tracked in
+PresentationLifecycle; no rendering repair or display-stage cause is claimed.
+Debug/Release four-backend pair/default smoke matrices pass; Vulkan shared/
+dedicated final samples match original RGB and per-frame parity. GL/D3D12 final
+RGB is not numerically read back by those smoke tests. The visible pair control
+remains open for user feedback.
+
+Latest user observation (2026-11-29): tearing remains visible in the final-image
+diagnostic although its 32 captured GPU images are coherent. The sampled interval
+does not cover all later frames, so the fault is not yet localized beyond GPU
+rendering. The immutable constant-color-pair control planned in that feedback is
+now implemented above; it keeps compute/offscreen work while removing final
+ColorData reads. No producer/consumer synchronization repair is established.
+
+Opt-in Vulkan final-triangle capture (2026-11-29) requests queried swapchain
+TRANSFER_SRC usage, rejects unsupported RGBA/BGRA8 formats, and inserts
+PRESENT -> TRANSFER_SRC -> PRESENT barriers/copies after the real presentation
+render pass. Thirty-two independent host buffers sample every 31 presentations
+within a 256 MiB budget. Successful submissions publish completion callbacks
+only for recorded samples. If a resized sample exceeds the retained-byte budget,
+the diagnostic explicitly reports unsupported/incomplete and retires completed
+samples while normal presentation continues. A completed archive imposes no
+new size-budget restriction on later swapchain recreation. Completion follows
+the existing all-queue serial retirement watermark. Acquire polls those
+callbacks without waiting; only after every sample completes does a one-time
+CPU checker read/invalidate memory, write statistics/PPMs and reclaim buffers.
+The existing shutdown idle covers incomplete archives, resize keeps each sample's
+extent/storage independent, and ordinary frames allocate no capture buffers.
+Selected native present mode is logged at swapchain creation. This changes no
+portable API or producer/consumer synchronization policy. Debug/Release shared/
+dedicated sample checks pass, including deliberate split detection and incomplete
+early exit; default all-backend regressions pass. The corrected Release visible
+window passes post-capture maximize/restore; mid-capture resize/budget exhaustion
+remains untested. Exact evidence/limits live in the lifecycle TODO. The copied
+images precede OS/display scanout and finite samples do not prove every frame.
+
+2026-11-29 stationary per-frame comparison reuses NO_REPLACEMENT to disable
+both movement and replacement while leaving color compute active each frame.
+It uses existing Release Vulkan dedicated/VSync=1 and isolated configuration;
+the visible window passes three readbacks, with user observation pending.
+No architecture, resource lifetime or synchronization change is introduced.
+The user reports tearing even in this stationary/no-replacement per-frame case;
+movement/replacement are not necessary reproduction conditions. The earlier plan
+for final-swapchain capture/present-mode logging is implemented above. Ordinary
+Vulkan swapchain usage remains attachment-only; the opt-in adds queried transfer
+source support and completion-safe retention. No synchronization fix is claimed.
+
+2026-11-29 original-behavior visual comparison reuses the verified Release
+binary with all example diagnostic switches removed: per-frame color updates,
+position jumps and replacement together, Vulkan dedicated queues and VSync=1.
+No architecture/synchronization change is introduced; visual acceptance is
+pending in the lifecycle TODO after both 100 ms isolated controls appeared clean.
+Update: user reports tearing in the original per-frame control. The next visible
+comparison keeps movement/replacement together and changes only the color gate
+to 100 ms; that gate also changes compute frequency. This is not yet a backend
+causal diagnosis or a rendering repair.
+The user reports apparently no tearing with combined movement/replacement at
+100 ms colors. Relative to the per-frame reproduction, cadence affects the
+observed condition; compute gating and visible alternation are still coupled.
+No new synchronization fix or architecture change follows from this feedback.
+
+The example's opt-in MOTION_ONLY control uses existing command viewport state
+for horizontal movement, restoring it after each primary draw. Vertex buffer,
+material and pipeline objects remain stable and replacements are suppressed.
+Viewport width is 70% of the target; no mutable transform buffer or new GPU wait
+is introduced. The compute-first offscreen draw remains fixed. Common graph,
+ownership and backend scheduling interfaces are unaffected. Verification is
+tracked by the 2026-11-29 motion-only entry in the lifecycle TODO.
+OpenGL's presenter now establishes backend-private default-framebuffer command
+dimensions at Begin and clears them at End. Draws preserve explicitly set
+viewport/scissor during that interval; offscreen framebuffer ownership and
+Vulkan/D3D12 command behavior are unchanged. No GPU resource is allocated.
+Debug/Release builds, eight bounded motion/archive/readback controls and eight
+default regressions pass. The user reports apparently no tearing in the visible
+100 ms motion-only comparison, as in stationary replacement. This does not
+isolate combined motion/replacement or original per-frame color cadence; no
+new color-tearing repair is established by these observations.
+
+2026-11-29 visible diagnostic relaunch uses the existing stationary-replacement
+control and isolated configuration. It introduces no scheduling, ownership or
+backend change; observation remains tracked in the lifecycle TODO.
+The first process was not on the visible desktop; the replacement launch was
+verified through desktop window inventory and a direct window capture.
+
+2026-11-29 analysis: the existing example controls do not exercise moving
+geometry with stable resource identities. A possible motion-only diagnostic is
+planned in the [lifecycle TODO](../../../TODO/Integration/PresentationLifecycle.md#remote-synchronization-and-next-item-analysis-2026-11-29),
+after the pending stationary-replacement observation. No graph scheduling,
+resource ownership or backend synchronization behavior changes in this analysis.
+
+Motion/replacement isolation: existing GENGINE_EXAMPLE_NO_REPLACEMENT=1 skips
+the triangle's every-30-frame vertex-buffer/material/pipeline replacement and
+its position jumps together. Color compute and presentation remain active.
+This combined control cannot distinguish resource retirement from motion alone;
+no backend lifetime change is introduced by the control.
+GENGINE_EXAMPLE_NO_MOVEMENT=1 instead leaves replacement enabled but uses
+unchanged vertex positions. It preserves the every-30-frame replacement path,
+including render-pass replacement; default movement is unchanged.
+
+Example-only slow-color control: GENGINE_EXAMPLE_SLOW_COLOR=1 gates both
+color compute dispatches with a steady-clock one-second interval.
+The interval can be overridden with GENGINE_EXAMPLE_COLOR_INTERVAL_MS (1..60000,
+default 1000); the 100 ms user control retains the same rendering/submission path.
+Rendering, replacement and presentation continue without sleeps or new GPU waits. Default
+behavior still dispatches every frame. This changes compute frequency as well
+as visible color frequency; it is a diagnostic, not a synchronization fix.
+
+2026-11-08 user-visible follow-up remains open: dragging pauses rendering and
+shows uniform color, while high-speed repaired Vulkan output still appears to
+tear, including VSync=1. An isolated fixed-RGB shader control retains buffer
+alpha reads and compute work to isolate rapid color alternation; this adds no
+architecture/synchronization change and does not invalidate or replace the
+separately verified GPU mixed-pixel repair below.
+
+Color-tearing follow-up (2026-11-07): stationary backend/VSync controls are under
+investigation in the lifecycle TODO. Six Debug backend/VSync controls show
+uniform stationary screenshot samples and pass readbacks, but do not reproduce
+or explain the reported tearing. A subsequent GPU archive reproduced mixed
+red values in Release Vulkan dedicated queues. Backend storage-buffer submission
+generations now prevent subsequent cross-queue writes from overtaking earlier
+material-binding reads, including presentation. See Lifetime for ownership.
+Both triangle examples now have an opt-in GPU archive diagnostic: existing
+graphics-copy passes retain up to 64 distinct frame layers per graph generation,
+with archives retained across pipeline rebuilds. Only end-of-run verification
+reads pixels on the CPU; ordinary runs allocate no archive. This checks rendered
+triangle color coherence, not OS scanout, and adds no public API. Verification
+evidence and remaining physical-display confirmation are in the lifecycle TODO.
+
+Interactive lifecycle closeout (2026-11-07) verifies real window
+resize/minimize/restore and normal close in both examples.
+Graph ownership, backend boundaries and submission behavior are unchanged.
+Both examples pass CMake Debug/Release window checks on OpenGL, Vulkan shared/
+dedicated and D3D12: OS maximize resizing, minimize/restore, continuing visible
+output and normal close. Arbitrary edge-drag/DPI/many-cycle stress remains open.
+Per-backend evidence and bounded memory observations are in the
+[owning TODO](../../../TODO/Integration/PresentationLifecycle.md).
+
 P3 adds RGBA16F to graph color attachment validation and native queried formats.
 Post-process stages use existing graph-owned framebuffer targets and declare
 separate sampled inputs/attachment outputs. Intermediate lifetimes/dependencies

@@ -7,6 +7,7 @@ namespace GEngine
 	class GENGINE_API D3D12GraphicsAPI : public GraphicsAPI
 	{
 	public:
+		LifetimeDiagnostics PollLifetimeDiagnostics() override;
 		Ref<Texture2DCombineSampler> CreateTexture2DCombineSampler(const Ref<Texture2D>& texture, const Ref<Sampler>& sampler) override;
 		Ref<CubeMapCombineSampler> CreateCubeMapCombineSampler(const Ref<CubeMap>& cubemap, const Ref<Sampler>& sampler) override;
 		Ref<CubeMap> CreateCubeMap(uint32_t width, uint32_t height, bool generateMipmap, RenderImage2DFormat format) override;

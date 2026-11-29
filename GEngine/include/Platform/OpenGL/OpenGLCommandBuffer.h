@@ -35,6 +35,10 @@ namespace GEngine
 		virtual void BeginPresentRender(Ref<FrameBuffer>& buffer) override;
 		virtual void EndPresentRender() override;
 	private:
+		friend class OpenGLGraphicsPresent;
+		void BeginDefaultPresentation(uint32_t width, uint32_t height);
+		void EndDefaultPresentation();
+		uint32_t m_PresentationWidth = 0, m_PresentationHeight = 0;
 		Ref<OpenGLFrameBuffer>	m_FrameBuffer;
 	};
 }

@@ -5,8 +5,11 @@
 #include <vulkan/vulkan.h>
 #include <optional>
 #include <vector>
+#include <functional>
 namespace GEngine
 {
+	class VulkanStorageBuffer;
+	class StorageBuffer;
 	struct QueueFamilyIndices
 	{
 		std::optional<uint32_t> GraphicsFamily;
@@ -81,6 +84,8 @@ namespace GEngine
 
 		VkCommandBuffer GetCommandBuffer() { return m_CommandBuffer; }
 		void Retain(const Ref<void>& owner) { m_RetainedOwners.push_back(owner); }
+		void TrackStorageBuffer(const Ref<StorageBuffer>& buffer);
+		const std::vector<Ref<VulkanStorageBuffer>>& GetStorageBuffers() const { return m_StorageBuffers; }
 
 		bool operator==(const VulkanCommandBuffer& other) const
 		{
@@ -90,9 +95,11 @@ namespace GEngine
 		virtual void BeginPresentRender(Ref<FrameBuffer>& buffer) override;
 		virtual void EndPresentRender() override;
 	private:
+		void EndPresentRender(const std::function<void(VkCommandBuffer)>& afterRenderPass);
 		VkCommandBuffer				m_CommandBuffer;
 		Ref<VulkanFrameBuffer>		m_FrameBuffer;
 		std::vector<Ref<void>>		m_RetainedOwners;
+		std::vector<Ref<VulkanStorageBuffer>> m_StorageBuffers;
 
 		friend class VulkanGraphicsPresent;
 	};

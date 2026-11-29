@@ -22,9 +22,12 @@ namespace GEngine
 		glClearDepth(Graphics::IsReverseDepth() ? 0 : 1);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 		glViewport(0, 0, Graphics::GetViewportWidth(), Graphics::GetViewportHeight());
+		std::static_pointer_cast<OpenGLCommandBuffer>(GetCommandBuffer())->BeginDefaultPresentation(
+			Graphics::GetViewportWidth(), Graphics::GetViewportHeight());
 	}
 	void OpenGLGraphicsPresent::End()
 	{
+		std::static_pointer_cast<OpenGLCommandBuffer>(GetCommandBuffer())->EndDefaultPresentation();
 		glDisable(GL_FRAMEBUFFER_SRGB);
 	}
 }

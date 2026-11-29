@@ -5,6 +5,8 @@
 #include "Platform/Vulkan/VulkanUtils.h"
 #include "GEngine/Graphics/Graphics.h"
 #include "GEngine/Graphics/GraphicsResource.h"
+#include "Platform/Vulkan/VulkanTrianglePresentCheck.h"
+#include <cstdlib>
 
 namespace
 {
@@ -58,6 +60,8 @@ namespace GEngine
 		}
 
 		CreatePresentationSemaphores();
+		if (std::getenv("GENGINE_VULKAN_TRIANGLE_PRESENT_CHECK"))
+			m_TrianglePresentCheck = CreateRef<VulkanTrianglePresentCheck>();
 	}
 
 	VulkanGraphicsPresent::~VulkanGraphicsPresent()
@@ -68,6 +72,8 @@ namespace GEngine
 		if (device != VK_NULL_HANDLE)
 		{
 			VulkanContext::Get()->WaitForIdle();
+			if (m_TrianglePresentCheck) m_TrianglePresentCheck->FinishAfterIdle();
+			m_TrianglePresentCheck.reset();
 			DestroyPresentationSemaphores();
 			for (const auto fence : m_Fences)
 				vkDestroyFence(device, fence, nullptr);
@@ -119,6 +125,7 @@ namespace GEngine
 
 		VK_CHECK_RESULT(vkWaitForFences(VulkanContext::Get()->GetDevice(), 1, &m_Fences.at(Graphics::GetFrame()), VK_TRUE, std::numeric_limits<uint64_t>::max()));
 		VulkanContext::Get()->CollectDeferredReleases();
+		if (m_TrianglePresentCheck) m_TrianglePresentCheck->Poll();
 		if (m_AcquireSemaphores.size() != Graphics::GetFrameCount() ||
 			m_PresentSemaphores.size() != VulkanContext::Get()->GetSwapChainImageCount())
 		{
@@ -174,7 +181,13 @@ namespace GEngine
 	}
 	void VulkanGraphicsPresent::End()
 	{
-		std::dynamic_pointer_cast<VulkanCommandBuffer>(m_CommandBuffers.at(Graphics::GetFrame()))->EndPresentRender();
+		auto command = std::static_pointer_cast<VulkanCommandBuffer>(m_CommandBuffers.at(Graphics::GetFrame()));
+		command->EndPresentRender(m_TrianglePresentCheck ? std::function<void(VkCommandBuffer)>([this](VkCommandBuffer native)
+		{
+			auto* context = VulkanContext::Get();
+			m_TrianglePresentCheck->Record(native, context->GetSwapChainImage().at(m_SwapChainImageIndex),
+				context->GetSwapChainExtent(), context->GetSwapChainFormat());
+		}) : std::function<void(VkCommandBuffer)>{});
 	}
 
 	uint64_t VulkanGraphicsPresent::Submit()
@@ -183,6 +196,7 @@ namespace GEngine
 		auto& graphicsAPI = dynamic_cast<VulkanGraphicsAPI&>(Graphics::GetRenderDevice());
 		graphicsAPI.SubmitPresentationCommandBuffer(m_CommandBuffers.at(Graphics::GetFrame()), m_AcquireSemaphore,
 			presentSemaphore, m_Fences.at(Graphics::GetFrame()));
+		if (m_TrianglePresentCheck) m_TrianglePresentCheck->Submitted();
 		VkSwapchainKHR swapChains[] = { VulkanContext::Get()->GetSwapChain() };
 
 		VkSemaphore presentWaitSemaphores[] = { presentSemaphore };
