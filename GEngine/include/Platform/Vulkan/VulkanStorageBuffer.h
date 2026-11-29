@@ -6,6 +6,13 @@
 
 namespace GEngine
 {
+	struct VulkanStorageAliasAllocation
+	{
+		VmaAllocator Allocator=VK_NULL_HANDLE;
+		VmaAllocation Allocation=nullptr;
+		uint64_t Bytes=0;
+		~VulkanStorageAliasAllocation();
+	};
 	struct VulkanStorageSubmission
 	{
 		~VulkanStorageSubmission();
@@ -18,6 +25,10 @@ namespace GEngine
 	{
 	public:
 		VulkanStorageBuffer(uint32_t size);
+		VulkanStorageBuffer(uint32_t size, VkBuffer buffer, const Ref<VulkanStorageAliasAllocation>& allocation);
+		bool IsMemoryAliased() const override { return bool(m_AliasAllocation); }
+		const Ref<VulkanStorageAliasAllocation>& GetAliasAllocation() const { return m_AliasAllocation; }
+		void ActivateAlias();
 		virtual ~VulkanStorageBuffer();
 		virtual void SetData(uint32_t size, const void* data, uint32_t offset = 0) override;
 		virtual void ReadData(uint32_t size, void* destination, uint32_t offset = 0) override;
@@ -36,6 +47,8 @@ namespace GEngine
 		}
 	private:
 		uint32_t m_Size = 0;
+		Ref<VulkanStorageAliasAllocation> m_AliasAllocation;
+		bool m_AliasActivated=false;
 		VkBuffer					m_StorageBuffer = VK_NULL_HANDLE;
 		VmaAllocation				m_StorageBufferAllocation = nullptr;
 		uint32_t					m_Offset = 0;

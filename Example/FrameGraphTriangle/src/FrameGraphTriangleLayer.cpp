@@ -2,6 +2,7 @@
 #include "MsaaChecks.h"
 #include "LifetimeChecks.h"
 #include "PoolChecks.h"
+#include "AliasChecks.h"
 #include <GEngine/Graphics/Texture.h>
 #include <GEngine/Renderer/RenderGraph.h>
 #include <array>
@@ -745,6 +746,23 @@ namespace GEngine
 
 	void FrameGraphTriangleLayer::OnRender()
 	{
+		if (std::getenv("GENGINE_EXAMPLE_ALIAS_CHECK"))
+		{
+			try
+			{
+				if (!m_AliasChecks) m_AliasChecks=CreateRef<AliasChecks>();
+				++m_RenderCount;
+				m_AliasChecks->Tick(GraphicsPresent::GetCommandBuffer());
+				m_AliasChecks->AfterTick();
+			}
+			catch (const std::exception& error)
+			{
+				GE_ERROR("Aliasing regression failed: {}",error.what());
+				Log::GetClientLogger()->flush();
+				throw;
+			}
+			return;
+		}
 		if (std::getenv("GENGINE_EXAMPLE_LIFETIME_CHECK"))
 		{
 			try
@@ -869,7 +887,8 @@ namespace GEngine
 	{
 		// RenderSystem imports the presentation target, records the portable
 		// Present -> RenderTarget -> Present state usage, then dispatches this draw.
-		if (m_LifetimeChecks) GraphicsPresent::Render(m_LifetimeChecks->PresentPipeline(),0);
+		if (m_AliasChecks) GraphicsPresent::Render(m_AliasChecks->PresentPipeline(),0);
+		else if (m_LifetimeChecks) GraphicsPresent::Render(m_LifetimeChecks->PresentPipeline(),0);
 		else if (m_ConstantColorPair)
 		{
 			const auto index = m_ColorUpdates % 2;
@@ -905,6 +924,7 @@ namespace GEngine
             }
 			GE_INFO("FrameGraphTriangle completed {} frames; requesting normal shutdown.", m_RenderCount);
 			if (m_LifetimeChecks) m_LifetimeChecks->Finish();
+			if (m_AliasChecks) m_AliasChecks->Finish();
 			Application::Get().Close();
 		}
 	}

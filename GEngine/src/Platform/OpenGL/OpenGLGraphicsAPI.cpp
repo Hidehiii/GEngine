@@ -245,6 +245,8 @@ namespace GEngine
 		capabilities.Sampler = version >= 330 || hasExtension("GL_ARB_sampler_objects");
 		capabilities.UniformBuffer = version >= 310 || hasExtension("GL_ARB_uniform_buffer_object");
 		capabilities.StorageBuffer = version >= 430 || hasExtension("GL_ARB_shader_storage_buffer_object");
+		capabilities.StorageBufferMemoryAliasing=false;
+		capabilities.QuerySources.push_back("StorageBufferMemoryAliasing=unsupported; OpenGL buffer allocation is driver-managed.");
 		capabilities.StorageImage = version >= 420 || hasExtension("GL_ARB_shader_image_load_store");
 		capabilities.Compute = version >= 430 || hasExtension("GL_ARB_compute_shader");
 		capabilities.Subpasses = false;

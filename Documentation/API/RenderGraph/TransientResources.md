@@ -54,8 +54,11 @@ assets. See [pool contracts and diagnostics](Resources.md#lifetime-regression-an
 After `Compile`, `GetResourceLifetime` reports each resource's first pass,
 last pass, and final declared state. The graph uses these values as its stable
 allocation-lifetime record, not a GPU completion token. Whole objects can be
-reused after all leases and submitted work complete; memory aliasing remains in
-[RenderingArchitecture.md](../../../TODO/RenderingArchitecture.md).
+reused after all leases and submitted work complete. One equal-size buffer alias
+pair is also available through CreateAliasedStorageBuffer, with compile-time
+dependency proof and single-use GPU execution; imports/CPU operations/pool
+combinations reject. See [alias contracts](Resources.md#lifetime-regression-and-diagnostics-2026-11-29).
+Texture and general aliasing remain in [RenderingArchitecture.md](../../../TODO/RenderingArchitecture.md).
 
 Available states are:
 

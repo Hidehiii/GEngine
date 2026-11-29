@@ -14,6 +14,8 @@ namespace GEngine
 	class GENGINE_API VulkanGraphicsAPI : public GraphicsAPI
 	{
 	public:
+		StorageBufferAliasPair CreateStorageBufferAliasPair(uint32_t size) override;
+		void RecordAliasingBarrier(const Ref<CommandBuffer>& command, const Ref<StorageBuffer>& before, const Ref<StorageBuffer>& after) override;
 		std::function<bool()> CaptureSubmittedWork() override;
 		LifetimeDiagnostics PollLifetimeDiagnostics() override;
 		Ref<Texture2DCombineSampler> CreateTexture2DCombineSampler(const Ref<Texture2D>& texture, const Ref<Sampler>& sampler) override;

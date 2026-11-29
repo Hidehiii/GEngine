@@ -160,6 +160,38 @@ namespace GEngine
 	{
 		return CreateRef<D3D12StorageBuffer>(size);
 	}
+	RenderDevice::StorageBufferAliasPair D3D12GraphicsAPI::CreateStorageBufferAliasPair(uint32_t size)
+	{
+		if (!size || size%4) throw std::invalid_argument("D3D12 alias buffers require nonzero four-byte size.");
+		const auto device=D3D12Context::Get()->GetDevice();
+		const auto description=CD3DX12_RESOURCE_DESC::Buffer(size,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+		const auto requirements=device->GetResourceAllocationInfo(0,1,&description);
+		if (!requirements.SizeInBytes || requirements.SizeInBytes==UINT64_MAX || !requirements.Alignment)
+			throw std::runtime_error("D3D12 alias-buffer allocation requirements are invalid.");
+		auto owner=CreateRef<D3D12StorageAliasAllocation>();
+		D3D12_HEAP_DESC heap{};
+		heap.SizeInBytes=requirements.SizeInBytes;
+		heap.Alignment=requirements.Alignment;
+		heap.Properties=CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+		heap.Flags=D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+		D3D12_THROW_IF_FAILED(device->CreateHeap(&heap,IID_PPV_ARGS(&owner->Heap)));
+		owner->Bytes=heap.SizeInBytes;
+		return {CreateRef<D3D12StorageBuffer>(size,owner),CreateRef<D3D12StorageBuffer>(size,owner),owner->Bytes,owner->Bytes*2};
+	}
+	void D3D12GraphicsAPI::RecordAliasingBarrier(const Ref<CommandBuffer>& command,const Ref<StorageBuffer>& before,const Ref<StorageBuffer>& after)
+	{
+		const auto native=std::dynamic_pointer_cast<D3D12CommandBuffer>(command);
+		const auto next=std::dynamic_pointer_cast<D3D12StorageBuffer>(after);
+		const auto previous=std::dynamic_pointer_cast<D3D12StorageBuffer>(before);
+		if (!native || native->GetType()!=COMMAND_BUFFER_TYPE_GRAPHICS || !next || !next->IsMemoryAliased() ||
+			(before && (!previous || previous->GetAliasAllocation()!=next->GetAliasAllocation())))
+			throw std::invalid_argument("Invalid D3D12 alias activation or allocation owner.");
+		native->Retain(after);
+		if (before) native->Retain(before);
+		auto barrier=CD3DX12_RESOURCE_BARRIER::Aliasing(previous ? previous->GetResource() : nullptr,next->GetResource());
+		native->GetCommandList()->ResourceBarrier(1,&barrier);
+		next->ActivateAlias(native->GetCommandList().Get());
+	}
 	Ref<StorageImage2D> D3D12GraphicsAPI::CreateStorageImage2D(uint32_t width, uint32_t height, ComputeImage2DFormat format)
 	{
 		return CreateRef<D3D12StorageImage2D>(width, height, format);
@@ -284,6 +316,8 @@ namespace GEngine
         capabilities.Sampler = supportsColorTexture;
         capabilities.UniformBuffer = rootSignatureSupported;
         capabilities.StorageBuffer = rootSignatureSupported;
+        capabilities.StorageBufferMemoryAliasing=featureLevelSupported && rootSignatureSupported;
+        capabilities.QuerySources.push_back("StorageBufferMemoryAliasing=D3D12 placed buffer pair in one heap.");
         capabilities.StorageImage = supportsStorageImage;
         capabilities.Compute = featureLevelSupported && shaderModelSupported;
         capabilities.Subpasses = false;

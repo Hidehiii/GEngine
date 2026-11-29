@@ -19,6 +19,7 @@ namespace GEngine
 		virtual GraphicsResourceType GetResourceType() const = 0;
 		virtual GraphicsSubresourceMetadata GetSubresourceMetadata() const { return {}; }
 		virtual bool RequiresExplicitStateTransition() const { return true; }
+		virtual bool IsMemoryAliased() const { return false; }
 
 	private:
 		std::weak_ptr<bool> m_TransientReuse;

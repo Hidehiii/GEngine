@@ -1,12 +1,63 @@
 ## GPU resource lifetime
 
+Implemented aliasing milestone (2026-11-29): equal-size transient storage-buffer
+pair within one single-use GPU graph. A dependency reachability proof precedes
+allocation; every predecessor use must happen before every successor use.
+Vulkan VMA alias buffers and D3D12 placed buffers share one backing owner, kept
+through all-queue native retirement. First-use activation/alias barriers run
+before consumers, with graphics preparation for compute. GL/exclusive Vulkan,
+pool combinations, exports/CPU access and texture/view aliasing are unsupported.
+This does not change the existing whole-resource pool. Tracking and acceptance:
+TODO/Rendering/ResourceOwnership.md.
+Vulkan creates the first
+buffer with VMA CAN_ALIAS and binds the second to the same allocation; D3D12 uses
+two placed buffers at offset zero of a buffer-only heap. Resource retirement
+callbacks destroy each native buffer before dropping the shared allocation owner.
+Graph alias analysis computes transitive dependency ancestry before allocation,
+rejects unsafe cases, and registers first-use activations. Compute activations
+reuse existing graphics-preparation submissions and semaphore/fence edges.
+The graph permits repeated compilation but only one execution per alias generation.
+The example checks a real native allocation probe before GPU work: Vulkan's VMA
+census must rise by one for two aliases, then by two more for ordinary buffers.
+D3D12 exposes backing/placement requirements without claiming a total allocation
+census. Unactivated pair destruction exercises dropped-owner cleanup separately.
+The isolated runner requires fresh log directories, owns/reaps the child on
+failure/timeout, and preserves exit/private-memory/handle samples.
+Three unsubmitted compiled graph generations additionally check stable alias
+objects on recompile, expired weak owners on Reset and cleared group statistics.
+The first milestone explicitly restricts each graph to one pair. First writes
+must initialize subsequently read bytes; the planner does not inspect shader
+code or promise old-data inheritance/zero initialization.
+
+Debug/Release builds and separate Vulkan shared/dedicated and D3D12 runs each
+pass 640 generations/20 drains, numeric A/B outputs, ancestry/overlap/export/
+replay negatives and three unsubmitted discard/recompile generations. Actual
+selected Vulkan queue families are checked: 0/0/0 normal and 0/2/5
+dedicated in both builds; preliminary candidate messages are not that evidence.
+GL and exclusive Vulkan rejection controls pass separately in both builds. VMA proves
+one allocation for two aliases; retaining one sibling keeps one allocation after
+the other expires, and final release returns to baseline 11. Vulkan backing
+requirements are 16/32 bytes versus 32/64 separately; D3D12 reports 64/128 KiB.
+These exclude allocator block/driver overhead and do not measure performance.
+Original pool/unpooled/default/pipeline matrices pass in both builds. Evidence:
+build/memory-aliasing/{final,final-exclusive,pool,unpooled,default,pipeline}-*.
+The broader texture/view/multi-group/pool/export extensions remain unimplemented.
+A five-generation early-exit control passes in Debug/Release: it closes before any
+diagnostic drain, reports incomplete output verification, and leaves submitted
+alias owners to normal runtime shutdown rather than pre-clearing them in a batch.
+OOM/device-loss injection and indefinite driver memory stability remain untested;
+partial native creation/lifetime was source-reviewed. Source rules follow
+[D3D12 aliasing](https://learn.microsoft.com/en-us/windows/win32/direct3d12/memory-aliasing-and-data-inheritance)
+and [VMA aliasing](https://gpuopen-librariesandsdks.github.io/VulkanMemoryAllocator/html/resource_aliasing.html).
+
 Implemented opt-in whole-resource pool (2026-11-29) with device-bound
 leases, all-queue completion polling and bounded cached count/estimated payload.
 Retained views extend leases. Per-range physical states survive reuse while
 logical transient contents remain undefined. Imports/unknown external mutation
 invalidate reuse; partial recordings are evicted. Pending eviction retains
 owners through completion. Pool shutdown may wait exceptionally, never per frame.
-Memory aliasing is out of scope. Tracking: TODO/Rendering/ResourceOwnership.md.
+Memory aliasing is separate from this pool; the buffer path is described above.
+Tracking: TODO/Rendering/ResourceOwnership.md.
 RenderGraphResourcePool uses
 aliasing shared-owner leases around entire native resources, not memory aliases.
 Exact keys include all factory parameters and render-pass specifications. Native
@@ -51,7 +102,8 @@ exclusive,default,unpooled,pipeline}-{Debug,Release}. No timing/speedup or total
 VRAM reduction is claimed: counts describe pooled factory objects; driver memory
 overhead, active leases and pending eviction are outside the cache payload cap.
 GL/D3D12 total native allocation census and indefinite memory stability remain
-unverified. No new native resource usages or memory aliases are introduced.
+unverified. The pool itself adds no native usages or memory aliases; restricted
+buffer aliases use the separate path above.
 
 Implemented bounded lifetime regression (2026-11-29), owned by
 [ResourceOwnership](../../../TODO/Rendering/ResourceOwnership.md). Graph

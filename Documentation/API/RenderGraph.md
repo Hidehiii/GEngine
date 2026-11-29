@@ -16,6 +16,7 @@ The composable layer above this scheduler is documented in
 - [Resources and states](RenderGraph/Resources.md)
 - [Transient resources](RenderGraph/TransientResources.md)
 - [Optional resource pool and completion contracts](RenderGraph/Resources.md#lifetime-regression-and-diagnostics-2026-11-29)
+- [Opt-in dependency-proven storage-buffer alias pairs](RenderGraph/Resources.md#lifetime-regression-and-diagnostics-2026-11-29)
 - [Presentation integration](RenderGraph/Presentation.md)
 
 ## Basic pattern

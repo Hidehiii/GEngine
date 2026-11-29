@@ -1,5 +1,18 @@
 # Rendering architecture refactor
 
+2026-11-29 storage-buffer alias-pair milestone is implemented and verified.
+Compile-time dependency reachability protects every predecessor/successor use;
+Vulkan VMA buffer aliases and D3D12 placed buffers use shared backing owners and
+graph-ordered activation barriers. GL/exclusive sharing and unsafe export/replay/
+pool combinations reject explicitly. ResourceOwnership owns acceptance; general
+texture/view aliasing remains open. Debug/Release Vulkan shared/dedicated and
+D3D12 each pass 640 generations/20 drains; GL/exclusive rejection controls pass.
+VMA proves one allocation for two alias buffers and returns to baseline 11 after
+held-sibling release. Pool/unpooled/default/pipeline matrices pass. Requirements
+halve per buffer pair, not total driver residency; detailed limits/evidence are
+in ResourceOwnership. Multiple pairs, texture/view aliases and pool combinations
+remain separate future work.
+
 2026-11-29 authorized whole-resource reuse is implemented and verified.
 Opt-in RenderGraphResourcePool leases, exact keys, per-range physical states,
 all-queue completion capture, bounded cache/eviction and explicit invalidation

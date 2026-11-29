@@ -1,5 +1,14 @@
 ## Device capabilities
 
+`StorageBufferMemoryAliasing` advertises this engine's equal-size alias-buffer
+pair implementation. Vulkan enables it for the concurrent-sharing path when
+storage buffers are supported; the exclusive-buffer opt-in rejects it. D3D12
+uses placed buffers in one heap. OpenGL reports false and alias-pair creation throws
+unsupported. The flag does not promise texture aliases or CPU/import/pool/replay
+support. Debug/Release Vulkan shared/dedicated and D3D12 GPU tests pass; GL and
+exclusive Vulkan rejection controls pass separately. Rebuild clients for the new
+capability and device/resource virtual layouts.
+
 P3 adds FrameBufferTextureFormat::FRAME_BUFFER_TEXTURE_FORMAT_RGBA16F (appended
 without renumbering existing values), with queried attachment/sample/resolve and
 unfiltered sampling support on GL/Vulkan/D3D12. It is an attachment format, not

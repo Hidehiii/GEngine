@@ -28,7 +28,7 @@ backend code.
 - [Render pipeline framework, assets, selection, camera stacks and HDR effects](Rendering/RenderPipeline.md)
 - [Device queues and presentation](Rendering/Queues.md)
 - [Backend layering and shader ownership](Rendering/Backends.md)
-- [GPU resource lifetime and optional whole-resource pool](Rendering/Lifetime.md)
+- [GPU resource lifetime, resource pool and dependency-proven buffer aliases](Rendering/Lifetime.md)
 - [Extension points](Rendering/Extensions.md)
 
 ## Frame work and graph

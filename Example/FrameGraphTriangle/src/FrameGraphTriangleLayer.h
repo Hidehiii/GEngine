@@ -11,6 +11,7 @@
 
 namespace GEngine
 {
+	class AliasChecks;
 	// A small visual smoke test for the portable RenderSystem/RenderGraph path.
 	// No backend header or native resource handle is used by this layer.
 	class FrameGraphTriangleLayer final : public Layer
@@ -24,6 +25,7 @@ namespace GEngine
 		void OnImGuiRender() override;
 
 	private:
+		Ref<AliasChecks> m_AliasChecks;
 		Ref<LifetimeChecks> m_LifetimeChecks;
 		void RenderTriangle(const Ref<CommandBuffer>& command);
 		bool m_MotionOnly = std::getenv("GENGINE_EXAMPLE_MOTION_ONLY") != nullptr;

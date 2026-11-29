@@ -1,5 +1,28 @@
 # Focused regression checks
 
+## Graph storage-buffer memory aliasing
+
+Run `python -B Tests/MemoryAliasing.py <native-FrameGraphTriangle.exe> --logs
+build/memory-aliasing/<configuration>` separately in Debug/Release. Vulkan
+shared/dedicated and D3D12 run compute/graphics A -> compute/graphics B with a
+dependency-proven alias pair, numeric per-generation outputs, replay/export/
+overlap negatives, retained sibling ownership and drained allocation baseline.
+OpenGL must reject an ordered pair before allocation. Add `--epochs 20` for 640
+generations or `--backend VulkanDedicated --exclusive-buffers` for explicit
+sharing-mode rejection. Logs/Aliasing.csv contains actual backing allocation
+requirements versus two separate buffer allocations, not total driver residency.
+The runner owns its bounded child, records exit/memory evidence and reaps failures.
+No rapid color switching is shown; diagnostic batch waits are not per-frame fixes.
+Final Debug/Release --epochs 20 matrices pass on all supported variants, with
+GL/exclusive rejection separately: build/memory-aliasing/final-* / final-exclusive-*.
+Three unsubmitted graph generations validate recompile identity and Reset; VMA's
+one-allocation pair probe contrasts two ordinary allocations. Cached/default/
+unpooled/pipeline matrices pass separately. Always choose a fresh log directory.
+`--early` exits after five alias generations before the first batch drain and
+requires normal shutdown plus an honest incomplete marker, not a full GPU pass.
+Debug/Release Vulkan shared/dedicated and D3D12 controls pass in
+build/memory-aliasing/early-*; actual selected dedicated queue families are checked.
+
 ## Triangle color coherence
 
 After building the current native FrameGraphTriangle in Debug/Release, run:

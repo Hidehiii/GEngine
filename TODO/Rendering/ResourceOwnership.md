@@ -330,11 +330,95 @@ aliasing or general external-queue ownership.
       then add regression coverage for fine-grained resource lifetimes (the bounded
       2026-11-29 milestone above now passes). This was the whole-resource pooling
       gate; passing it does not establish memory-alias ownership or capabilities.
-- [ ] Add memory aliasing as a separate milestone after whole-resource pooling.
-      Whole-resource reuse above is complete. Aliasing still requires explicit
-      overlapping-allocation ownership, capability reporting and dependency/
-      lifetime analysis; no alias allocation or alias barrier API is implemented
-      or authorized by the whole-resource pool task.
+- [x] Bounded storage-buffer memory-alias pair (2026-11-29).
+      Authorized bounded implementation (2026-11-29): one pair of equal-size
+      transient storage buffers in a single-use GPU graph. Prove every use of
+      the predecessor happens before every successor use through actual explicit/
+      inferred dependencies, not just topological positions; reject overlap,
+      missing edges, CPU passes, transfer uses and pool combinations before
+      allocation; reject exports/CPU operations before native access. Support Vulkan concurrent-sharing VMA alias buffers and
+      D3D12 placed buffers in one heap; OpenGL and exclusive Vulkan buffers report
+      unsupported explicitly. Keep backing allocations alive through every native
+      resource's all-queue retirement, including partial creation/reset/shutdown.
+      Insert activation/alias barriers before first use on graphics or a graph-
+      ordered graphics preparation for compute. Aliased contents are undefined;
+      CPU access/import and replay are rejected. No texture/view aliasing yet.
+      Acceptance: real compute -> graphics -> compute -> graphics with different
+      pixels archived before reuse, dependency/overlap/export negative probes,
+      one native backing allocation with reported bytes below separate buffers,
+      repeated reset/drop and bounded generation shutdown. Debug/Release builds,
+      Vulkan shared/dedicated and D3D12 GPU checks, GL/exclusive rejection, original
+      pool/unpooled/example regression matrices. Track untested variants honestly.
+      Implemented: CreateAliasedStorageBuffer pairs with an uncompiled equal-size
+      transient root; one pair per graph is enforced. AnalyzeAliasing computes
+      transitive ancestry, proves every old-use/new-use ordering and registers
+      activations before allocation. Native buffers share one VMA allocation or
+      D3D12 buffer-only heap at offset zero; retirement destroys each buffer before
+      dropping the shared backing owner. Graphics-preparation commands activate
+      compute aliases through existing queue dependencies, without new frame idle.
+      IsMemoryAliased identifies resources forbidden to import/CPU read/upload;
+      successful or partial execution cannot be replayed. Contents are undefined
+      on activation; declared writes must initialize every subsequently read byte.
+      Verification: Debug/Release engine, FrameGraphTriangle and RenderPipeline
+      builds pass. Premake discovers AliasChecks.h via existing globs
+      (build/memory-aliasing-premake.log); no discovery rule change is needed.
+      MemoryAliasing.py --epochs 20 passes Vulkan shared, Vulkan dedicated and
+      D3D12 separately in both builds: 640 generations, 20 drains, per-generation
+      A/B numeric GPU output and normal shutdown. OpenGL rejects before allocation;
+      dedicated Vulkan exclusive-buffer controls also reject and exit normally
+      in both builds. Evidence: build/memory-aliasing/final-{Debug,Release} and
+      final-exclusive-{Debug,Release}. Initial/stress runs are earlier evidence.
+      Final selected Vulkan families are 0/0/0 in normal mode and 0/2/5 in
+      dedicated mode in both builds (use the Selected queue families log, not
+      preliminary candidate messages). The runner checks actual dedicated
+      family selection and rejects missing/fallback coverage.
+      VMA census rises by one for two aliases versus two for two ordinary buffers.
+      Buffer backing is 16/32 bytes versus 32/64 bytes separately on Vulkan;
+      D3D12 reports 65536 versus 131072 bytes. These are buffer allocation
+      requirements, not total allocator block/driver residency or a speedup claim.
+      Three compile/recompile/discard generations pass without submission; overlap,
+      missing edges, same-pass, CPU/transfer, pool, size, export, upload/read and
+      replay negatives pass. At each drain one retained sibling keeps exactly one
+      extra VMA allocation after its partner expires; releasing it returns to
+      baseline 11, with expired weak owners and zero submission/retirement backlog.
+      Peak snapshot VMA allocations are 116 in both Vulkan variants/builds;
+      Debug pending/retired peaks are VK 4/9, dedicated 5/11, D3D12 9/3;
+      Release peaks are VK 5/10, dedicated 7/20, D3D12 10/3. Native diagnostics
+      are clean except named intentional cycles/known GL performance notices.
+      Pool and unpooled 96-generation, default triangle and pipeline-asset
+      120-frame four-backend matrices pass in both builds (pool-*, unpooled-*,
+      default-*, pipeline-*). Project backend/VSync configuration is preserved.
+      Limits: only one equal-size storage pair and whole-buffer ShaderWrite
+      graphics/compute accesses per graph. GL/exclusive sharing, transfers,
+      pooling, imports, CPU operations and replay explicitly reject. No texture/
+      attachment/view aliases, multiple pairs, cross-graph retention of contents,
+      allocator defragmentation, indefinite driver-memory claim or arbitrary
+      external-native use. Partial native creation/retirement was source-reviewed;
+      forced OOM/device-loss injection was not run. D3D12 has no total-allocation
+      census. New device virtuals/capability/resource/graph layout require client
+      rebuilds. The whole-resource pool itself remains unchanged.
+      Final shutdown follow-up: add an explicit five-generation early-exit
+      control before any diagnostic drain. Report incomplete GPU verification,
+      then close normally with alias owners still retained by recording slots;
+      check native diagnostics and runtime owner release in Debug/Release.
+      Completed: MemoryAliasing.py --early passes on all three supported variants
+      in both builds, plus explicit GL rejection (build/memory-aliasing/early-*).
+      Five generation rows, zero drained epochs, honest incomplete marker, normal
+      exit and runtime recorded-owner release are required; no native diagnostics.
+      Example target sizes alternate 4/8 and buffer sizes 16/32, covering replacement;
+      manual window/DPI stress is not claimed by this alias-specific workload.
+      Final runner audit: actual dedicated families are enforced, fresh logs
+      prevent stale evidence, and normal 96-generation matrices pass again in
+      Debug/Release after the early-control addition (runner-final-*). Changed
+      document links, Python syntax, new-file whitespace and git diff --check
+      pass; unstaged review was requested. No owned build/test remains active;
+      preexisting tmp/ is preserved. Work is not committed or pushed in this step.
+- [ ] Generalize memory aliasing beyond the bounded storage pair.
+      Remaining work: texture/attachment/view capability and initialization
+      semantics, multiple groups, alias allocation pooling and any cross-graph
+      ownership/export policy. Require separate lifetime/dependency evidence and
+      backend capability reporting before each extension; none is implemented by
+      the storage-pair milestone or authorized merely by tracking it here.
 - [x] Expose pass builders to renderer features so off-screen work is declared
       instead of hidden in `Layer::OnRender`.
       GPU builders own offscreen attachment recording and submission. The example

@@ -5,6 +5,21 @@
 
 namespace GEngine
 {
+	VulkanStorageAliasAllocation::~VulkanStorageAliasAllocation()
+	{
+		// Buffer retirement callbacks retain this owner and destroy buffers first.
+		if (Allocation) vmaFreeMemory(Allocator,Allocation);
+	}
+	VulkanStorageBuffer::VulkanStorageBuffer(uint32_t size,VkBuffer buffer,const Ref<VulkanStorageAliasAllocation>& allocation)
+		: m_Size(size),m_AliasAllocation(allocation),m_StorageBuffer(buffer)
+	{
+		m_BufferInfo={buffer,0,size};
+	}
+	void VulkanStorageBuffer::ActivateAlias()
+	{
+		if (!m_AliasAllocation || m_AliasActivated) throw std::invalid_argument("Invalid or repeated Vulkan alias activation.");
+		m_AliasActivated=true;
+	}
 	VulkanStorageSubmission::~VulkanStorageSubmission()
 	{
 		auto* context = VulkanContext::Get();
@@ -20,6 +35,7 @@ namespace GEngine
 
 	void VulkanStorageBuffer::ReadData(uint32_t size, void* destination, uint32_t offset)
 	{
+		if (IsMemoryAliased()) throw std::invalid_argument("Aliased storage contents cannot be read outside their declaring GPU graph.");
 		if (m_ExclusiveSharing && m_QueueOwnership != 0)
 			throw std::invalid_argument("Exclusive Vulkan storage readback requires graphics ownership.");
 		if (!destination || !size || offset > m_Size || size > m_Size - offset)
@@ -80,10 +96,15 @@ namespace GEngine
 			const VkBuffer storageBuffer = m_StorageBuffer;
 			const VmaAllocation storageAllocation = m_StorageBufferAllocation;
 			const VmaAllocator allocator = context->GetVmaAllocator();
-			context->RetireResource([storageBuffer, storageAllocation, allocator](VkDevice device)
+			auto aliasOwner=std::move(m_AliasAllocation);
+			context->RetireResource([storageBuffer, storageAllocation, allocator,aliasOwner=std::move(aliasOwner)](VkDevice device) mutable
 			{
 				if (storageBuffer != VK_NULL_HANDLE)
-					vmaDestroyBuffer(allocator, storageBuffer, storageAllocation);
+				{
+					if (aliasOwner) vkDestroyBuffer(device,storageBuffer,nullptr);
+					else vmaDestroyBuffer(allocator, storageBuffer, storageAllocation);
+				}
+				aliasOwner.reset();
 			});
 		}
 		m_StorageBuffer = VK_NULL_HANDLE;
@@ -91,6 +112,7 @@ namespace GEngine
 	}
 	void VulkanStorageBuffer::SetData(uint32_t size, const void* data, uint32_t offset)
 	{
+		if (IsMemoryAliased()) throw std::invalid_argument("Aliased storage contents cannot be uploaded outside their declaring GPU graph.");
 		if (m_ExclusiveSharing && m_QueueOwnership != 0)
 			throw std::invalid_argument("Exclusive Vulkan storage upload requires graphics ownership.");
 		VkBuffer stagingBuffer = VK_NULL_HANDLE;

@@ -258,6 +258,8 @@ namespace GEngine
 	{
 		if (!completion) throw std::invalid_argument("Graph execution requires a completion submission.");
 		if (!m_IsCompiled && !Compile()) throw std::runtime_error("Render graph contains a dependency cycle.");
+		if (!m_AliasPairs.empty() && m_AliasingExecuted)
+			throw std::invalid_argument("Aliased graphs are single-use; Reset and redeclare before another execution.");
 		std::vector<ResourceTransition> poolPreparations;
 		if (m_ResourcePool)
 		{
@@ -314,6 +316,8 @@ namespace GEngine
 							access.Usage.State != ResourceState::CopySource)))
 					throw std::invalid_argument("Transfer graph accesses require transfer-stage copy states.");
 			}
+			if (pass.Queue==COMMAND_BUFFER_TYPE_COMPUTE && !pass.AliasActivations.empty())
+				computePreparations[handle]=true;
 			if (computePreparations[handle]) ++computePreparationCount;
 		}
 		// Each dedicated transfer pass needs one graphics command to establish
@@ -322,6 +326,7 @@ namespace GEngine
 		if (graphicsCount + transferCount + computePreparationCount + 1 + (poolPreparations.empty()?0:1) > Graphics::GetCommandBufferCount() ||
 			computeCount > Graphics::GetCommandBufferCount() || transferCount > Graphics::GetCommandBufferCount())
 			throw std::invalid_argument("Graph exceeds the configured per-frame command-buffer capacity.");
+		if (!m_AliasPairs.empty()) m_AliasingExecuted=true;
 		for (auto handle : m_ExecutionOrder)
 		{
 			const auto queue = m_Passes[handle].Queue;
@@ -374,6 +379,12 @@ namespace GEngine
 			const bool transferPreparation = pass.Queue == COMMAND_BUFFER_TYPE_TRANSFER && transitionCommands[handle];
 			const bool computePreparation = computePreparations[handle] && transitionCommands[handle];
 			transitionCommand->Begin();
+			for (const auto resource:pass.AliasActivations)
+			{
+				const auto previous=m_Resources[resource].AliasPredecessor;
+				Graphics::GetRenderDevice().RecordAliasingBarrier(transitionCommand,
+					previous==InvalidResource ? Ref<StorageBuffer>{} : GetStorageBuffer(previous),GetStorageBuffer(resource));
+			}
 			for (const auto& access : pass.ResourceAccesses)
 			{
 				Graphics::GetRenderDevice().AcquireTransferOwnership(transitionCommand,
@@ -548,6 +559,7 @@ namespace GEngine
 	{
 		GE_CORE_ASSERT(resource, "External render-graph resources require an engine resource.");
 		if (resource) resource->InvalidateTransientReuse();
+		if (resource && resource->IsMemoryAliased()) throw std::invalid_argument("Aliased resources cannot escape their declaring GPU graph through import.");
 		const auto handle = ImportResource(std::move(name), initialState);
 		m_Resources[handle].Object = resource;
 		if (resource->GetResourceType() == GraphicsResourceType::Texture)
@@ -649,6 +661,22 @@ namespace GEngine
 		};
 		return handle;
 	}
+	RenderGraph::ResourceHandle RenderGraph::CreateAliasedStorageBuffer(std::string name,const StorageBufferDesc& description,ResourceHandle predecessor)
+	{
+		if (!m_AliasPairs.empty()) throw std::invalid_argument("This milestone supports one storage-buffer alias pair per graph.");
+		if (!description.Size || description.Size%4 || predecessor>=m_Resources.size())
+			throw std::invalid_argument("Alias buffers require a predecessor and nonzero four-byte size.");
+		const auto& previous=m_Resources[predecessor];
+		if (!previous.IsTransient || previous.PoolKey.Kind!=2 || previous.Object ||
+			previous.AliasRoot!=InvalidResource || previous.PoolKey.Bytes!=description.Size)
+			throw std::invalid_argument("Alias pair requires an uncompiled equal-size transient storage-buffer predecessor.");
+		const auto handle=CreateTransientStorageBuffer(std::move(name),description);
+		m_Resources[predecessor].AliasRoot=predecessor;
+		m_Resources[handle].AliasRoot=predecessor;
+		m_Resources[handle].AliasPredecessor=predecessor;
+		m_AliasPairs.emplace_back(predecessor,handle);
+		return handle;
+	}
 
 	void RenderGraph::Read(PassHandle pass, ResourceHandle resource, ResourceState state, GraphicsPipelineStage stage, SubresourceRange range)
 	{
@@ -724,6 +752,7 @@ namespace GEngine
 		}
 
 		ValidateResourceAccesses();
+		AnalyzeAliasing();
 		const uint32_t maxTextureSize = m_Targets.empty() ? 0 : Graphics::GetMaxTexture2DSize();
 		for (const auto& target : m_Targets)
 		{
@@ -743,6 +772,21 @@ namespace GEngine
 				throw std::invalid_argument("A new pooled target cannot LOAD undefined transient contents.");
 		}
 		CreateTransientResources();
+		for (const auto& pair:m_AliasPairs)
+		{
+			auto& first=m_Resources[pair.first];
+			auto& second=m_Resources[pair.second];
+			if (first.Object && second.Object) continue;
+			const auto allocation=Graphics::GetRenderDevice().CreateStorageBufferAliasPair(static_cast<uint32_t>(first.PoolKey.Bytes));
+			if (!allocation.First || !allocation.Second || !allocation.AllocationBytes)
+				throw std::runtime_error("Device returned an incomplete alias allocation.");
+			first.Object=allocation.First;
+			second.Object=allocation.Second;
+			++m_AliasingStatistics.Pairs;
+			m_AliasingStatistics.Resources+=2;
+			m_AliasingStatistics.AllocationBytes+=allocation.AllocationBytes;
+			m_AliasingStatistics.SeparateAllocationBytes+=allocation.SeparateAllocationBytes;
+		}
 		for (auto& target : m_Targets)
 		{
 			if (!target.Object)
@@ -784,6 +828,7 @@ namespace GEngine
 	void RenderGraph::Execute(FrameContext& frameContext)
 	{
 		if (m_ResourcePool) throw std::invalid_argument("Pooled graphs require ExecuteGpu and declared GPU accesses.");
+		if (!m_AliasPairs.empty()) throw std::invalid_argument("Aliased graphs require ExecuteGpu and declared GPU accesses.");
 		for (const auto& pass : m_Passes)
 			if (pass.Record) throw std::invalid_argument("Recording passes require ExecuteGpu.");
 		if (!m_IsCompiled && !Compile())
@@ -818,6 +863,9 @@ namespace GEngine
 		m_ExecutionOrder.clear();
 		m_IsCompiled = false;
 		m_FinalStates.clear();
+		m_AliasPairs.clear();
+		m_AliasingStatistics={};
+		m_AliasingExecuted=false;
 	}
 
 	void RenderGraph::AddResourceDependency(PassHandle pass, ResourceHandle resource, bool isWrite, const SubresourceRange& range)
@@ -910,7 +958,7 @@ namespace GEngine
 	{
 		for (auto& resource : m_Resources)
 		{
-			if (!resource.IsTransient || resource.Object != nullptr)
+			if (!resource.IsTransient || resource.Object != nullptr || resource.AliasRoot!=InvalidResource)
 				continue;
 
 			GE_CORE_ASSERT(resource.Create, "Transient render-graph resource is missing a creation callback.");
@@ -927,6 +975,47 @@ namespace GEngine
 			}
 			else resource.Object = resource.Create();
 			GE_CORE_ASSERT(resource.Object, "Transient render-graph resource creation failed.");
+		}
+	}
+
+	void RenderGraph::AnalyzeAliasing()
+	{
+		for (auto& pass:m_Passes) pass.AliasActivations.clear();
+		if (m_AliasPairs.empty()) return;
+		if (!Graphics::GetCapabilities().StorageBufferMemoryAliasing)
+			throw std::invalid_argument("Storage-buffer memory aliasing is unsupported by the active backend/sharing mode.");
+		if (m_ResourcePool) throw std::invalid_argument("Memory-alias graphs cannot use the whole-resource pool.");
+		std::vector<std::vector<bool>> ancestors(m_Passes.size(),std::vector<bool>(m_Passes.size(),false));
+		for (const auto pass:m_ExecutionOrder)
+		{
+			auto dependencies=m_Passes[pass].Dependencies;
+			dependencies.insert(dependencies.end(),m_Passes[pass].InferredDependencies.begin(),m_Passes[pass].InferredDependencies.end());
+			for (const auto dependency:dependencies)
+			{
+				ancestors[pass][dependency]=true;
+				for (PassHandle index=0;index<m_Passes.size();++index)
+					if (ancestors[dependency][index]) ancestors[pass][index]=true;
+			}
+		}
+		for (const auto& pair:m_AliasPairs)
+		{
+			std::vector<PassHandle> before,after;
+			for (const auto pass:m_ExecutionOrder)
+				for (const auto& access:m_Passes[pass].ResourceAccesses)
+					if (access.Resource==pair.first || access.Resource==pair.second)
+					{
+						if (!m_Passes[pass].Record || m_Passes[pass].Queue==COMMAND_BUFFER_TYPE_TRANSFER ||
+							access.Usage.State!=ResourceState::ShaderWrite || !access.Range.IsWholeResource())
+							throw std::invalid_argument("Aliased storage buffers require whole-buffer GPU storage access on graphics/compute.");
+						(access.Resource==pair.first ? before : after).push_back(pass);
+					}
+			if (before.empty() || after.empty()) throw std::invalid_argument("Both alias buffers must be used by their GPU graph.");
+			for (const auto predecessor:before)
+				for (const auto successor:after)
+					if (predecessor==successor || !ancestors[successor][predecessor])
+						throw std::invalid_argument("Aliasing requires a dependency path from every predecessor use to every successor use.");
+			m_Passes[before.front()].AliasActivations.push_back(pair.first);
+			m_Passes[after.front()].AliasActivations.push_back(pair.second);
 		}
 	}
 

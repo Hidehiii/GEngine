@@ -342,6 +342,74 @@ namespace GEngine
 	{
 		return CreateRef<VulkanStorageBuffer>(size);
 	}
+	RenderDevice::StorageBufferAliasPair VulkanGraphicsAPI::CreateStorageBufferAliasPair(uint32_t size)
+	{
+		if (!size || size%4 || Utils::UseExclusiveComputeBufferSharing())
+			throw std::invalid_argument("Vulkan alias buffers require nonzero four-byte size and concurrent sharing.");
+		auto* context=VulkanContext::Get();
+		auto owner=CreateRef<VulkanStorageAliasAllocation>();
+		owner->Allocator=context->GetVmaAllocator();
+		const auto queues=context->GetQueueFamily();
+		std::vector<uint32_t> families{queues.GraphicsFamily.value(),queues.ComputeFamily.value(),queues.TransferFamily.value()};
+		std::sort(families.begin(),families.end());
+		families.erase(std::unique(families.begin(),families.end()),families.end());
+		VkBufferCreateInfo description{};
+		description.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+		description.size=size;
+		description.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		description.sharingMode=families.size()>1 ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE;
+		description.queueFamilyIndexCount=static_cast<uint32_t>(families.size());
+		description.pQueueFamilyIndices=families.data();
+		VmaAllocationCreateInfo allocation{};
+		allocation.usage=VMA_MEMORY_USAGE_AUTO;
+		allocation.requiredFlags=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+		allocation.flags=VMA_ALLOCATION_CREATE_CAN_ALIAS_BIT;
+		StorageBufferAliasPair result;
+		VkBuffer unowned=VK_NULL_HANDLE;
+		try
+		{
+			if (vmaCreateBuffer(owner->Allocator,&description,&allocation,&unowned,&owner->Allocation,nullptr)!=VK_SUCCESS)
+				throw std::runtime_error("Failed to allocate Vulkan alias-buffer backing memory.");
+			VmaAllocationInfo info{};
+			vmaGetAllocationInfo(owner->Allocator,owner->Allocation,&info);
+			owner->Bytes=info.size;
+			result.First=CreateRef<VulkanStorageBuffer>(size,unowned,owner);
+			unowned=VK_NULL_HANDLE;
+			if (vmaCreateAliasingBuffer(owner->Allocator,owner->Allocation,&description,&unowned)!=VK_SUCCESS)
+				throw std::runtime_error("Failed to create Vulkan alias-buffer view.");
+			result.Second=CreateRef<VulkanStorageBuffer>(size,unowned,owner);
+			unowned=VK_NULL_HANDLE;
+			result.AllocationBytes=owner->Bytes;
+			result.SeparateAllocationBytes=owner->Bytes*2;
+			return result;
+		}
+		catch (...)
+		{
+			if (unowned) vkDestroyBuffer(context->GetDevice(),unowned,nullptr);
+			throw;
+		}
+	}
+	void VulkanGraphicsAPI::RecordAliasingBarrier(const Ref<CommandBuffer>& command,const Ref<StorageBuffer>& before,const Ref<StorageBuffer>& after)
+	{
+		const auto native=std::dynamic_pointer_cast<VulkanCommandBuffer>(command);
+		const auto next=std::dynamic_pointer_cast<VulkanStorageBuffer>(after);
+		const auto previous=std::dynamic_pointer_cast<VulkanStorageBuffer>(before);
+		if (!native || native->GetType()!=COMMAND_BUFFER_TYPE_GRAPHICS || !next || !next->IsMemoryAliased() ||
+			(before && (!previous || previous->GetAliasAllocation()!=next->GetAliasAllocation())))
+			throw std::invalid_argument("Invalid Vulkan alias activation or allocation owner.");
+		native->Retain(after);
+		if (before) native->Retain(before);
+		if (before)
+		{
+			VkMemoryBarrier barrier{};
+			barrier.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+			barrier.srcAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+			barrier.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+			vkCmdPipelineBarrier(native->GetCommandBuffer(),VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+				0,1,&barrier,0,nullptr,0,nullptr);
+		}
+		next->ActivateAlias();
+	}
 	Ref<StorageImage2D> VulkanGraphicsAPI::CreateStorageImage2D(uint32_t width, uint32_t height, ComputeImage2DFormat format)
 	{
 		return CreateRef<VulkanStorageImage2D>(width, height, format);
@@ -448,6 +516,8 @@ namespace GEngine
         capabilities.Sampler = true;
         capabilities.UniformBuffer = true;
         capabilities.StorageBuffer = deviceFeatures.fragmentStoresAndAtomics != 0;
+        capabilities.StorageBufferMemoryAliasing=capabilities.StorageBuffer && !Utils::UseExclusiveComputeBufferSharing();
+        capabilities.QuerySources.push_back("StorageBufferMemoryAliasing=VMA buffer alias pair; concurrent sharing required.");
         capabilities.StorageImage = supportsStorageImage;
         capabilities.Compute = supportsComputeQueue;
         capabilities.Subpasses = supportsRenderPass2;

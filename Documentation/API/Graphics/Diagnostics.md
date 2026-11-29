@@ -1,5 +1,14 @@
 ## Diagnostic storage-buffer readback
 
+Memory-aliased storage buffers explicitly reject ReadData and SetData, including
+in storage/UAV state. Archive their graph-visible results into ordinary resources
+before the successor alias activates. `IsMemoryAliased()` identifies them.
+Device-owned `CreateStorageBufferAliasPair(size)` returns distinct buffers sharing
+backing ownership plus backing/separate byte requirements; `RecordAliasingBarrier`
+requires a graphics command outside a render pass. These low-level hooks do not
+prove ordering: the supported high-level path is the graph alias declaration and
+dependency analysis in [Resources](../RenderGraph/Resources.md).
+
 `StorageBuffer::ReadData(size, destination, offset = 0)` copies bytes to CPU
 memory synchronously and validates bounds in Debug and Release. The buffer must
 be in storage/UAV state. D3D12 and Vulkan wait for submitted queues, stage a copy,

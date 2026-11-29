@@ -29,6 +29,7 @@ namespace GEngine
 		bool Sampler = false;
 		bool UniformBuffer = false;
 		bool StorageBuffer = false;
+		bool StorageBufferMemoryAliasing = false;
 		bool StorageImage = false;
 		bool Compute = false;
 		bool Subpasses = false;

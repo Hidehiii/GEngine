@@ -135,6 +135,16 @@ namespace GEngine
 		virtual Ref<ComputePipeline> CreateComputePipeline(const Ref<Material>& material) = 0;
 		virtual Ref<Sampler> CreateSampler(const SamplerSpecification& specification) = 0;
 		virtual Ref<StorageBuffer> CreateStorageBuffer(uint32_t size) = 0;
+		struct StorageBufferAliasPair
+		{
+			Ref<StorageBuffer> First, Second;
+			uint64_t AllocationBytes=0, SeparateAllocationBytes=0;
+		};
+		virtual StorageBufferAliasPair CreateStorageBufferAliasPair(uint32_t size)
+		{ throw std::invalid_argument("Storage-buffer memory aliasing is unsupported by this device."); }
+		virtual void RecordAliasingBarrier(const Ref<CommandBuffer>& command,
+			const Ref<StorageBuffer>& before, const Ref<StorageBuffer>& after)
+		{ throw std::invalid_argument("Storage-buffer alias activation is unsupported by this device."); }
 		virtual Ref<StorageImage2D> CreateStorageImage2D(uint32_t width, uint32_t height, ComputeImage2DFormat format) = 0;
 		virtual void ValidateSubresourceRange(const Ref<GraphicsResource>& resource,
 			const GraphicsSubresourceRange& range) const

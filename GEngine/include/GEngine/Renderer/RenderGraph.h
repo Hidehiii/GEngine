@@ -157,6 +157,13 @@ namespace GEngine
 		ResourceHandle CreateTransientTexture2D(std::string name, const Texture2DDesc& description, ResourceState initialState = ResourceState::Undefined);
 		ResourceHandle CreateTransientTexture2DArray(std::string name, const Texture2DArrayDesc& description, ResourceState initialState = ResourceState::Undefined);
 		ResourceHandle CreateTransientStorageBuffer(std::string name, const StorageBufferDesc& description, ResourceState initialState = ResourceState::Undefined);
+		ResourceHandle CreateAliasedStorageBuffer(std::string name, const StorageBufferDesc& description, ResourceHandle predecessor);
+		struct AliasingStatistics
+		{
+			uint32_t Pairs=0, Resources=0;
+			uint64_t AllocationBytes=0, SeparateAllocationBytes=0;
+		};
+		const AliasingStatistics& GetAliasingStatistics() const { return m_AliasingStatistics; }
 		ResourceHandle CreateTransientStorageImage(std::string name, const StorageImage2DDesc& description, ResourceState initialState = ResourceState::Undefined);
 		void Read(PassHandle pass, ResourceHandle resource, ResourceState state = ResourceState::ShaderRead,
 			GraphicsPipelineStage stage = GraphicsPipelineStage::All, SubresourceRange range = {});
@@ -206,6 +213,7 @@ namespace GEngine
 			Ref<RenderGraphResourcePool::Lease> PoolLease;
 			uint32_t PoolSlot=0;
 			std::vector<RenderGraphResourcePool::UsageRange> PhysicalStates;
+			ResourceHandle AliasRoot=InvalidResource, AliasPredecessor=InvalidResource;
 		};
 
 		struct ResourceTransition
@@ -227,6 +235,7 @@ namespace GEngine
 			RecordCallback Record;
 			CommandBufferType Queue = COMMAND_BUFFER_TYPE_NONE;
 			TargetHandle Target = InvalidTarget;
+			std::vector<ResourceHandle> AliasActivations;
 		};
 		struct Target
 		{
@@ -245,6 +254,7 @@ namespace GEngine
 		void ValidateVersion(ResourceVersion version) const;
 		void BuildVersionDependencies();
 		void CreateTransientResources();
+		void AnalyzeAliasing();
 		void ValidateResourceAccesses() const;
 		void BuildResourceTransitions(const std::vector<ResourceTransition>& preparations = {});
 		bool Visit(PassHandle pass, std::vector<uint8_t>& states);
@@ -263,5 +273,8 @@ namespace GEngine
 		uint64_t m_Generation = 1;
 		Ref<RenderGraphResourcePool> m_ResourcePool;
 		std::vector<std::vector<RenderGraphResourcePool::UsageRange>> m_FinalStates;
+		std::vector<std::pair<ResourceHandle,ResourceHandle>> m_AliasPairs;
+		AliasingStatistics m_AliasingStatistics;
+		bool m_AliasingExecuted=false;
 	};
 }

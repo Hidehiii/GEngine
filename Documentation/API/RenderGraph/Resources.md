@@ -99,6 +99,46 @@ the example checks actual-frame retention and replacement as well as repeated
 execution. Final evidence and untested variants are recorded in Phase 4.
 ## Lifetime regression and diagnostics (2026-11-29)
 
+Implemented aliasing milestone: declare a same-size successor to a
+transient storage buffer, order every predecessor use before every successor
+use, then ExecuteGpu once. Missing dependency/overlap is rejected before native
+allocation. Aliases cannot be imported, CPU-read/written, pooled or replayed;
+ordinary references may retain native lifetime but do not preserve old contents.
+Capability reporting distinguishes Vulkan concurrent/D3D12 support from GL and
+exclusive-buffer rejection. Texture/attachment aliases remain outside this work.
+CreateAliasedStorageBuffer(name, description,
+predecessor) pairs with an uncompiled transient storage buffer of equal size
+(nonzero multiple of four). One pair per graph is supported; additional pairs or
+successors reject explicitly. First writes must initialize every byte later read;
+alias activation does not preserve or clear old contents. The new
+StorageBufferMemoryAliasing capability and RenderDevice alias-pair/activation
+methods are backend-neutral; unsupported backends throw. GetAliasingStatistics
+reports pairs/resources and backing bytes versus separate allocation bytes;
+these are allocation requirements, not total driver/VMA block residency. References
+keep storage alive but cannot preserve contents after the declared last use.
+IsMemoryAliased identifies non-exportable resources; SetData/ReadData and imports
+reject them. Existing unaliased graphs/pools retain their previous semantics.
+The fixture checks distinct buffer objects, one VMA allocation where observable,
+backing byte requirements and unactivated-pair cleanup before its GPU workload.
+Use a fresh log directory with Tests/MemoryAliasing.py; stale evidence is rejected.
+Compile-only/discard controls retain object identity across recompile and release
+the generation's owners/statistics on Reset without activating or submitting it.
+Debug/Release Vulkan shared/dedicated and D3D12 each pass 640 generations/20
+drains and numeric outputs. GL/exclusive Vulkan reject explicitly in both builds;
+pool/unpooled/default/pipeline matrices remain passing. Evidence and untested
+variants are in ResourceOwnership. The Vulkan dedicated runner also requires
+actual distinct selected queue families.
+This does not certify texture aliases,
+multiple groups, CPU/export/replay, total driver memory or exceptional device
+failure recovery. Device virtuals and public layouts changed: rebuild clients.
+The example's --early control stops after five generations before any diagnostic
+drain, reports incomplete verification and exercises normal pending-owner shutdown.
+It does not count as a positive pixel/output verification run.
+This early-shutdown control passes on Vulkan shared/dedicated and D3D12 in both
+builds, without native diagnostics; GL remains an explicit unsupported control.
+First compute uses consume graphics-preparation command slots; capacity preflight
+accounts for them. The supplied eight-command example configuration fits.
+
 Implemented pool milestone: shared opt-in pool attached to an empty
 graph, bounded by resource count and estimated payload bytes. Exact compatible
 descriptions may reuse only after all leases and submitted work complete.
@@ -155,8 +195,8 @@ allocation census, OpenGL has neither serial nor allocation census. Tracking
 fence counts cover context submission tracking only, not all native handles.
 The example's LIFETIME_CHECK mode performs graph reset/recompile, buffer/image
 compute/draw, texture-array copies, retained-view use and endpoint drain checks.
-The base lifetime diagnostic does not add memory aliasing or general external-
-native ownership support; optional whole-object pooling is described above.
+The base lifetime diagnostic itself does not enable aliasing or external-native
+ownership; optional whole-object pooling and restricted buffer aliases are above.
 Logical Undefined does not force a COMMON native state for new D3D12 storage
 resources: factories establish UAV state and first-use barriers honor that state.
 Already-GENERAL Vulkan storage-image binding omits a redundant in-render-pass

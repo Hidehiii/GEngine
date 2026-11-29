@@ -1,5 +1,39 @@
 # FrameGraphTriangle
 
+## Storage-buffer memory aliasing
+
+Implemented and verified: GENGINE_EXAMPLE_ALIAS_CHECK=1 selects a fixed-
+presentation GPU workload. GENGINE_ALIAS_EPOCHS=3..100 controls batches of 32;
+set GENGINE_EXAMPLE_FRAME_LIMIT to epochs*32+8. Omit other diagnostic flags.
+Two distinct transient storage buffers share one backing allocation, ordered by
+compute A -> graphics A -> compute B -> graphics B dependencies. A/B outputs have
+different generation-specific pixels archived into ordinary texture arrays.
+Each batch checks output, drops/reset recordings, retains one sibling alone,
+then verifies final owner/native allocation drain. Logs/Aliasing.csv records
+backing versus separate allocation bytes; these exclude allocator block overhead.
+Contract checks reject missing dependency paths, overlapping use, same-pass use,
+CPU/transfer access, pool combinations, mismatched sizes, exports and graph replay.
+OpenGL/exclusive Vulkan explicitly reject aliasing without allocation and exit
+normally after a 24-frame fixed-color control. This does not add texture aliases.
+Run Tests/MemoryAliasing.py with --logs and optional --epochs/--backend; use
+--backend VulkanDedicated --exclusive-buffers for the rejection control.
+Debug/Release --epochs 20 matrices pass: 640 generations/20 drains on Vulkan
+shared/dedicated and D3D12; GL/exclusive controls reject and exit normally.
+Evidence: build/memory-aliasing/final-* and final-exclusive-*. Three unsubmitted
+discard/recompile generations and a retained sibling/backing-allocation probe
+also pass. VMA returns to baseline 11 at every drain; D3D12 has no allocation
+census. Buffer requirements halve per pair, without a total-VRAM/speedup claim.
+Only one equal-size pair and whole-buffer graphics/compute storage accesses are
+supported. General texture/view aliases, pooling and exceptional failure injection
+remain outside this bounded check. Use a fresh log directory.
+`--early` (GENGINE_ALIAS_EARLY_EXIT=1, frame limit 5) checks normal shutdown before
+the first diagnostic drain; expect an explicit incomplete-verification marker,
+never the full-pass marker. Debug/Release supported-backend controls pass in
+build/memory-aliasing/early-*. Supplied CommandBufferCount=8 fits activation,
+draw/copy/readback work. Shapes alternate 4/8 pixels and buffer sizes 16/32 bytes;
+manual window/DPI stress is separate. Pixel mismatch, native diagnostics, missing
+drains or failure to exit normally fail the runner.
+
 ## Resource lifetime regression
 
 Pool mode (implemented and verified): add GENGINE_EXAMPLE_POOL_CHECK=1
